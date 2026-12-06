@@ -170,6 +170,18 @@ final class AccountRuntime {
         refreshTokenExpiresAt = creds.refreshTokenExpiresAt
         checkLoginExpiry(creds.refreshTokenExpiresAt)
 
+        // Known-dead login: the access token AND the refresh token are both past expiry, and
+        // the refresh above (if the breaker allowed it) didn't replace them. Don't fetch —
+        // observed: Anthropic's usage endpoint answered an expired token with 429
+        // rate_limit_error (2026-12-06), not 401, so the reactive path below never saw an
+        // auth error and the account sat "Stale" instead of asking for a login.
+        // A nil `refreshTokenExpiresAt` (OpenAI never sets one) keeps the old behavior.
+        let now = deps.now()
+        if let accessExpiry = creds.expiresAt, accessExpiry <= now,
+           let refreshExpiry = creds.refreshTokenExpiresAt, refreshExpiry <= now {
+            throw UsageAPIError.tokenExpired
+        }
+
         let policy = RetryPolicy()
         var rng = SystemRandomNumberGenerator()
         var lastError: UsageAPIError?
