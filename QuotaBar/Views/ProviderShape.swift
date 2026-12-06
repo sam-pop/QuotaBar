@@ -8,12 +8,14 @@ enum ProviderShape: Equatable {
     case dot
     case claudeMark
     case openAIMark
+    case antigravityMark
 
     static func mark(for provider: Provider, mixed: Bool) -> ProviderShape {
         guard mixed else { return .dot }
         switch provider {
         case .anthropic: return .claudeMark
         case .openai: return .openAIMark
+        case .antigravity: return .antigravityMark
         }
     }
 
@@ -39,6 +41,7 @@ enum ProviderShape: Equatable {
         case .dot: return nil
         case .claudeMark: name = "ProviderMarkClaude"
         case .openAIMark: name = "ProviderMarkOpenAI"
+        case .antigravityMark: name = "ProviderMarkAntigravity"
         }
         guard let image = Bundle(for: AccountRuntime.self).image(forResource: name) else { return nil }
         image.isTemplate = true

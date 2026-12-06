@@ -172,6 +172,7 @@ struct UsageMatrixView: View {
         switch viewModel.loginProvider(for: accountID) {
         case .anthropic: return "Opens claude.ai in your browser to sign in"
         case .openai: return "Opens auth.openai.com in your browser to sign in"
+        case .antigravity: return "Antigravity uses the agy CLI's own sign-in — run agy in Terminal"
         }
     }
 

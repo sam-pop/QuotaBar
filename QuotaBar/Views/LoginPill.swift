@@ -217,6 +217,7 @@ struct LoginPill: View {
             switch viewModel.loginProvider(for: accountID) {
             case .anthropic: return "Opens claude.ai in your browser to sign in"
             case .openai: return "Opens auth.openai.com in your browser to sign in"
+            case .antigravity: return "Antigravity uses the agy CLI's own sign-in — run agy in Terminal"
             }
         case .cancel: return "Stop waiting and leave this account as it is"
         case .copyLink: return "Copy the sign-in link, to open in a browser signed into this account"

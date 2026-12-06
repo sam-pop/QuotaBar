@@ -7,11 +7,13 @@ import Foundation
 enum Provider: String, Codable, CaseIterable, Sendable {
     case anthropic
     case openai
+    case antigravity
 
     var displayName: String {
         switch self {
         case .anthropic: return "Claude"
         case .openai: return "OpenAI"
+        case .antigravity: return "Antigravity"
         }
     }
 

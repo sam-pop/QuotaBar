@@ -65,6 +65,9 @@ extension PendingLogin {
         switch provider {
         case .anthropic: return anthropicAuthorizeURL(loginHintEmail: loginHintEmail)
         case .openai: return openAIAuthorizeURL()
+        // Antigravity has no browser login, so its adapter never builds a `PendingLogin`;
+        // a harmless blank page rather than a crash if one ever reaches here.
+        case .antigravity: return URL(string: "about:blank")!
         }
     }
 

@@ -96,7 +96,8 @@ final class AccountsViewModel: ObservableObject {
             Dependencies(
                 adapters: ProviderAdapters(
                     anthropic: AnthropicProvider.adapter,
-                    openai: OpenAIProvider.adapter),
+                    openai: OpenAIProvider.adapter,
+                    antigravity: AntigravityProvider.adapter),
                 openURL: { url in
                     NSWorkspace.shared.open(url)
                 },
