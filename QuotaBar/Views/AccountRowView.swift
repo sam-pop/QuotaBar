@@ -33,6 +33,7 @@ struct AccountRowView: View {
                 if let limits = snapshot.modelLimits, !limits.isEmpty {
                     modelLimitsSection(limits)
                 }
+                // Ignores `showTrend`: the toggle lives only in the matrix, so hiding it here would leave no way back.
                 if accountView.history.count >= 2 { sparkline }
                 updatedLine(snapshot.fetchedAt)
                 if let message = accountView.inlineErrorMessage { errorBanner(message) }
