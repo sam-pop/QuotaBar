@@ -50,7 +50,8 @@ struct UsagePopoverView: View {
                 matrix
             }
 
-            addAccountControls
+            // With accounts, adding another moves into the footer (see `footer`).
+            if viewModel.accounts.isEmpty { addAccountControls }
             Divider()
             footer.padding(.horizontal, 16).padding(.vertical, 10)
         }
@@ -113,40 +114,53 @@ struct UsagePopoverView: View {
         if let image = shape.menuImage(pointSize: 14) { Image(nsImage: image) }
     }
 
+    /// The add-account menu, shared by the 0-account block (`fullWidth`) and the footer row.
+    private func addAccountMenu(fullWidth: Bool) -> some View {
+        Menu {
+            Button {
+                Task { await viewModel.beginAddAccountLogin(provider: .anthropic) }
+            } label: { Label { Text("Claude") } icon: { providerMark(.claudeMark) } }
+                .help("Opens claude.ai in your browser to sign in")
+            Button {
+                Task { await viewModel.beginAddAccountLogin(provider: .openai) }
+            } label: { Label { Text("OpenAI / Codex") } icon: { providerMark(.openAIMark) } }
+                .help("Opens auth.openai.com in your browser to sign in with your ChatGPT account")
+            Button {
+                Task { await viewModel.addCLIAccount(provider: .antigravity) }
+            } label: { Label { Text("Antigravity") } icon: { providerMark(.antigravityMark) } }
+                .help("Reads quota from the Antigravity CLI (agy) — no sign-in here")
+        } label: {
+            // A CLI probe has no login state to show, so the menu itself says it's busy.
+            Label(viewModel.checkingCLIProvider.map { "Checking \($0.displayName)…" } ?? "Add account…",
+                  systemImage: "plus.circle")
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+                .foregroundStyle(fullWidth ? .primary : .secondary)
+        }
+        .controlSize(.small)
+        .fixedSize(horizontal: !fullWidth, vertical: false)
+        .disabled(viewModel.checkingCLIProvider != nil)
+        .help("One account at a time.")
+    }
+
+    private func addAccountErrorText(_ error: String) -> some View {
+        Text(error).font(.caption2).foregroundStyle(.secondary)
+            .multilineTextAlignment(.center).lineLimit(3)
+    }
+
+    /// The 0-account block: a full-width menu above the footer.
     private var addAccountControls: some View {
         VStack(spacing: 4) {
             // Once an add-account login is running, its own controls replace the button that
             // started it — starting a second one would be refused anyway.
             if viewModel.loginAffordance(for: nil) == .none {
-                Menu {
-                    Button {
-                        Task { await viewModel.beginAddAccountLogin(provider: .anthropic) }
-                    } label: { Label { Text("Claude") } icon: { providerMark(.claudeMark) } }
-                        .help("Opens claude.ai in your browser to sign in")
-                    Button {
-                        Task { await viewModel.beginAddAccountLogin(provider: .openai) }
-                    } label: { Label { Text("OpenAI / Codex") } icon: { providerMark(.openAIMark) } }
-                        .help("Opens auth.openai.com in your browser to sign in with your ChatGPT account")
-                    Button {
-                        Task { await viewModel.addCLIAccount(provider: .antigravity) }
-                    } label: { Label { Text("Antigravity") } icon: { providerMark(.antigravityMark) } }
-                        .help("Reads quota from the Antigravity CLI (agy) — no sign-in here")
-                } label: {
-                    // A CLI probe has no login state to show, so the menu itself says it's busy.
-                    Label(viewModel.checkingCLIProvider.map { "Checking \($0.displayName)…" } ?? "Add account…",
-                          systemImage: "plus.circle")
-                        .font(.system(size: 12, weight: .medium))
-                        .frame(maxWidth: .infinity)
-                }
-                .controlSize(.small)
-                .disabled(viewModel.checkingCLIProvider != nil)
+                addAccountMenu(fullWidth: true)
             } else {
                 LoginPill(viewModel: viewModel, accountID: nil)
             }
 
             if let error = viewModel.addAccountError {
-                Text(error).font(.caption2).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).lineLimit(3)
+                addAccountErrorText(error)
             } else {
                 Text("One account at a time.")
                     .font(.caption2).foregroundStyle(.tertiary)
@@ -157,7 +171,50 @@ struct UsagePopoverView: View {
 
     // MARK: - Footer
 
+    /// Which footer row carries the add-account menu (1+ accounts only).
+    private enum AddSlot { case none, topRow, bottomRow }
+
+    /// 0 accounts: the plain footer (adding lives in `addAccountControls`). 1+ accounts: the
+    /// add-account menu joins the footer — on the Bar row when it fits, else on the Quit row,
+    /// else also with a shorter "Login" toggle label. Widest variant first.
+    @ViewBuilder
     private var footer: some View {
+        if viewModel.accounts.isEmpty {
+            footerLayout(addSlot: .none, shortLoginLabel: false)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                footerLayout(addSlot: .topRow, shortLoginLabel: false)
+                footerLayout(addSlot: .bottomRow, shortLoginLabel: false)
+                footerLayout(addSlot: .bottomRow, shortLoginLabel: true)
+            }
+        }
+    }
+
+    /// The add-account slot inside a footer row. A running add-account login is a full-width
+    /// banner (paste field, multi-line status), so it goes in `addAccountStatus`, not the row.
+    @ViewBuilder
+    private var footerAddSlot: some View {
+        if viewModel.loginAffordance(for: nil) == .none {
+            Spacer(minLength: 8)
+            addAccountMenu(fullWidth: false)
+        }
+    }
+
+    /// Add-account login banner and/or error, full width under the row holding the slot.
+    /// `idealWidth: 0` keeps long text from deciding which `ViewThatFits` variant is chosen.
+    @ViewBuilder
+    private var addAccountStatus: some View {
+        let showsPill = viewModel.loginAffordance(for: nil) != .none
+        if showsPill || viewModel.addAccountError != nil {
+            VStack(spacing: 4) {
+                if showsPill { LoginPill(viewModel: viewModel, accountID: nil) }
+                if let error = viewModel.addAccountError { addAccountErrorText(error) }
+            }
+            .frame(idealWidth: 0, maxWidth: .infinity)
+        }
+    }
+
+    private func footerLayout(addSlot: AddSlot, shortLoginLabel: Bool) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 2) {
                 Text("Bar:").font(.caption2).foregroundStyle(.secondary)
@@ -165,13 +222,16 @@ struct UsagePopoverView: View {
                     ForEach(MenuBarDisplayMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented).fixedSize()
-                Spacer()
-                Toggle("Launch at login", isOn: Binding(
+                if addSlot == .topRow { footerAddSlot }
+                Spacer(minLength: 8)
+                Toggle(shortLoginLabel ? "Login" : "Launch at login", isOn: Binding(
                     get: { viewModel.launchAtLogin },
                     set: { _ in viewModel.toggleLaunchAtLogin() }
                 ))
                 .toggleStyle(.switch).controlSize(.mini).font(.caption2)
+                .help("Launch at login").accessibilityLabel("Launch at login")
             }
+            if addSlot == .topRow { addAccountStatus }
 
             if viewModel.notificationsAuthorized == false {
                 Button {
@@ -196,11 +256,13 @@ struct UsagePopoverView: View {
                     Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.borderless).help("Refresh all now")
+                if addSlot == .bottomRow { footerAddSlot }
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
                     .buttonStyle(.borderless).font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
             }
+            if addSlot == .bottomRow { addAccountStatus }
         }
     }
 }
