@@ -2,18 +2,20 @@ import AppKit
 
 /// The mark drawn before each account's segment in the menu bar. A dot — filled with the
 /// severity color — unless providers are mixed; then each provider's own logo from the asset
-/// catalog, drawn in its brand color (Claude) or the label color (OpenAI, whose mark is
-/// black/white), never in the severity color.
+/// catalog, drawn in its brand color (Claude) or the label color (OpenAI and Antigravity,
+/// whose marks are templates), never in the severity color.
 enum ProviderShape: Equatable {
     case dot
     case claudeMark
     case openAIMark
+    case antigravityMark
 
     static func mark(for provider: Provider, mixed: Bool) -> ProviderShape {
         guard mixed else { return .dot }
         switch provider {
         case .anthropic: return .claudeMark
         case .openai: return .openAIMark
+        case .antigravity: return .antigravityMark
         }
     }
 
@@ -39,6 +41,7 @@ enum ProviderShape: Equatable {
         case .dot: return nil
         case .claudeMark: name = "ProviderMarkClaude"
         case .openAIMark: name = "ProviderMarkOpenAI"
+        case .antigravityMark: name = "ProviderMarkAntigravity"
         }
         guard let image = Bundle(for: AccountRuntime.self).image(forResource: name) else { return nil }
         image.isTemplate = true
@@ -48,8 +51,8 @@ enum ProviderShape: Equatable {
     /// The mark as an `NSMenuItem` image. Menu items size by `NSImage.size` — SwiftUI's
     /// bridge to `NSMenuItem` drops a `.frame` on a non-SF image — so the copy carries its own
     /// size. The bridge drops `.foregroundStyle` too, so Claude's orange is baked in here;
-    /// OpenAI's mark stays a template, which the menu tints itself (white on a highlighted
-    /// row). nil for `.dot`, which has no image.
+    /// OpenAI's and Antigravity's marks stay templates, which the menu tints itself (white on
+    /// a highlighted row). nil for `.dot`, which has no image.
     func menuImage(pointSize: CGFloat) -> NSImage? {
         guard let mark = image?.copy() as? NSImage else { return nil }
         mark.size = NSSize(width: pointSize, height: pointSize)

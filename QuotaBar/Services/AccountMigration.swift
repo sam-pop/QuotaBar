@@ -28,10 +28,17 @@ struct AccountMigration {
         // Defaults were reset but the credential map survived in the keychain — rebuild the
         // list from its slots rather than overwriting real accounts with a fresh single one.
         // Each slot's provider tag comes along; a slot written before the tag existed is
-        // Anthropic.
+        // Anthropic. An Antigravity slot's identity is fixed and known offline, so it comes
+        // back with it — labeled as when added, and still deduped against a later add.
         if let existing = try? credentialStore.loadAll(), !existing.isEmpty {
             let accounts = existing.enumerated().map { index, entry in
-                Account(id: entry.key, label: "Account \(index + 1)", provider: entry.value.provider ?? .anthropic)
+                let provider = entry.value.provider ?? .anthropic
+                if provider == .antigravity {
+                    let identity = AntigravityProvider.identity
+                    return Account(id: entry.key, label: identity.displayName ?? provider.displayName,
+                                   accountUUID: identity.uuid, provider: provider)
+                }
+                return Account(id: entry.key, label: "Account \(index + 1)", provider: provider)
             }
             accountsStore.save(accounts)
             return accounts

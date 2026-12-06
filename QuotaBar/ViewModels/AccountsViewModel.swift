@@ -96,7 +96,8 @@ final class AccountsViewModel: ObservableObject {
             Dependencies(
                 adapters: ProviderAdapters(
                     anthropic: AnthropicProvider.adapter,
-                    openai: OpenAIProvider.adapter),
+                    openai: OpenAIProvider.adapter,
+                    antigravity: AntigravityProvider.adapter),
                 openURL: { url in
                     NSWorkspace.shared.open(url)
                 },
@@ -181,6 +182,20 @@ final class AccountsViewModel: ObservableObject {
         let state: AccountRuntime.LoadingState
         let history: [UsageDataPoint]
         let refreshTokenExpiresAt: Date?
+
+        /// The last refresh's error, while the account is in that state.
+        var errorMessage: String? {
+            if case .error(let message) = state { return message }
+            return nil
+        }
+
+        /// An error shown as its own line beside usage that is still on screen. Antigravity
+        /// only: it has no "Log in" pill to flag that refreshes keep failing, so without this
+        /// a broken `agy` would sit behind numbers that just go stale. Without a snapshot the
+        /// row's error banner already shows the message.
+        var inlineErrorMessage: String? {
+            account.provider == .antigravity && snapshot != nil ? errorMessage : nil
+        }
     }
 
     var accountViews: [AccountView] {
@@ -249,7 +264,10 @@ final class AccountsViewModel: ObservableObject {
         guard let runtime = runtimes[id] else { return }
         snapshots[id] = runtime.snapshot
         runtimeStates[id] = runtime.state
-        needsReAuth[id] = runtime.needsReAuth
+        // A CLI-backed account has no login here to redo, so a lost placeholder credential
+        // must not raise the "Log in" pill — that login could only fail.
+        let provider = accounts.first(where: { $0.id == id })?.provider
+        needsReAuth[id] = runtime.needsReAuth && provider != .antigravity
         refreshTokenExpiresAt[id] = runtime.refreshTokenExpiresAt
 
         // A migrated account starts with no identity (migration is offline). Backfill it
@@ -294,7 +312,8 @@ final class AccountsViewModel: ObservableObject {
     /// state on top of the one that replaced it.
     private var loginEpoch = 0
     /// True between the adapter's `beginLogin` being called and `pendingLogin` being assigned — the
-    /// window in which `pendingLogin` alone would let a second login start.
+    /// window in which `pendingLogin` alone would let a second login start — and for the whole of
+    /// an `addCLIAccount` run, which has no `pendingLogin` at all.
     private var isStartingLogin = false
 
     /// Starts a browser OAuth login: `accountID` re-authenticates that account, `nil` adds a
@@ -318,14 +337,61 @@ final class AccountsViewModel: ObservableObject {
         await runLogin(accountID, forcePaste: forcePaste)
     }
 
-    /// Starts an add-account login for `provider` — the menu's two "Add" items.
+    /// Starts an add-account login for `provider` — the menu's browser-login "Add" items
+    /// (Claude, OpenAI); Antigravity's goes through `addCLIAccount(provider:)`.
     ///
     /// The provider is recorded only when the one-login gate below is actually open: a click
     /// that gets refused must not leave its provider behind for the *running* login's later
     /// "Try again" (or an Anthropic loopback timeout's paste restart) to pick up.
     func beginAddAccountLogin(provider: Provider) async {
-        if pendingLogin == nil, !isStartingLogin { addLoginProvider = provider }
+        if pendingLogin == nil, !isStartingLogin {
+            addLoginProvider = provider
+            addAccountError = nil
+        }
         await beginLogin(nil)
+    }
+
+    /// The CLI provider whose add-account probe is running, so the Add menu can say so — the
+    /// probe has no `LoginState` of its own. nil otherwise.
+    @Published private(set) var checkingCLIProvider: Provider?
+
+    /// Adds an account whose provider reads usage from a local CLI with its own sign-in
+    /// (Antigravity's `agy`), so there is no browser login: one probe of identity and usage,
+    /// then the same store-and-attach path a login takes, with an empty placeholder
+    /// credential so the account's runtime works unchanged.
+    ///
+    /// Shares the one-login gate: refused while a login runs (with the same busy notice
+    /// `beginLogin` gives when another account's login holds the slot), and holds
+    /// `isStartingLogin` for the probe so a second click (or a browser login) can't start
+    /// alongside it. The gate opens again before the account is stored: nothing between that
+    /// and `accounts.append` actually suspends (`storeGrant` only awaits on its failure
+    /// path, which appends nothing), so a second add can't slip past the dedupe, and the new
+    /// account's first refresh doesn't hold up an unrelated login.
+    func addCLIAccount(provider: Provider) async {
+        guard pendingLogin == nil, !isStartingLogin else {
+            if pendingLogin?.accountID != nil { setLoginState(.failed(Self.busyMessage), for: nil) }
+            return
+        }
+        isStartingLogin = true
+        checkingCLIProvider = provider
+        addAccountError = nil
+        let adapter = deps.adapters.adapter(for: provider)
+        let identity: AccountIdentity
+        do {
+            identity = try await adapter.fetchIdentity("")
+            _ = try await adapter.fetchUsage("")
+        } catch {
+            isStartingLogin = false
+            checkingCLIProvider = nil
+            addAccountError = error.localizedDescription
+            clearBusyNotices(except: nil)
+            return
+        }
+        isStartingLogin = false
+        checkingCLIProvider = nil
+        let placeholder = CachedCredentials(accessToken: "", refreshToken: nil, expiresAt: nil,
+                                            provider: provider)
+        await completeAddAccount(placeholder, identity: identity, provider: provider)
     }
 
     /// Whether the flow's provider can finish a login by paste — the live login's provider
@@ -625,8 +691,13 @@ final class AccountsViewModel: ObservableObject {
         // refreshes it instead of creating a second copy, while the same id or email under
         // another provider stays a separate account.
         if let existing = accounts.first(where: { $0.provider == provider && $0.accountUUID == identity.uuid }) {
-            await storeAndFinish(grant, for: existing.id, owner: nil,
-                                 notice: "“\(existing.label)” is already tracked — its login was refreshed.")
+            // A CLI-backed provider has no login to refresh, so nothing was "added" either:
+            // the notice is all it gets.
+            let isCLI = provider == .antigravity
+            let notice = isCLI
+                ? "“\(existing.label)” is already tracked."
+                : "“\(existing.label)” is already tracked — its login was refreshed."
+            await storeAndFinish(grant, for: existing.id, owner: nil, notice: notice, notify: !isCLI)
             return
         }
 
@@ -648,12 +719,13 @@ final class AccountsViewModel: ObservableObject {
     ///     differs from `accountID` when a login turns out to belong to another account.
     ///   - notice: what to tell the user when the login didn't do what they asked. It lands as
     ///     `.notice`, not `.failed`: the credentials were stored, so the flow succeeded.
+    ///   - notify: whether to post the success notification.
     private func storeAndFinish(_ grant: CachedCredentials, for accountID: UUID,
-                                owner: UUID?, notice: String?) async {
+                                owner: UUID?, notice: String?, notify: Bool = true) async {
         guard await storeGrant(grant, for: accountID, owner: owner) else { return }
         needsReAuth[accountID] = false
         await endLogin(notice.map(LoginState.notice) ?? .idle, for: owner)
-        notifyLoginSucceeded(accountID: accountID, owner: owner)
+        if notify { notifyLoginSucceeded(accountID: accountID, owner: owner) }
         await runtimes[accountID]?.credentialsReplaced()
     }
 
@@ -765,8 +837,11 @@ final class AccountsViewModel: ObservableObject {
     /// way the user learns a login landed. `owner` is the flow it was started from, which
     /// differs from `accountID` when the login turned out to belong to another account.
     private func notifyLoginSucceeded(accountID: UUID, owner: UUID?) {
-        let label = accounts.first(where: { $0.id == accountID })?.label ?? "Account"
-        postLoginNotification(owner: owner, title: "\(label): logged in",
+        let account = accounts.first(where: { $0.id == accountID })
+        let label = account?.label ?? "Account"
+        // Antigravity is added without a login here; "logged in" would be false.
+        let outcome = account?.provider == .antigravity ? "added" : "logged in"
+        postLoginNotification(owner: owner, title: "\(label): \(outcome)",
                               body: "Usage tracking is active for this account.")
     }
 

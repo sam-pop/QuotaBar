@@ -119,6 +119,22 @@ struct AccountMigrationTests {
         #expect(accounts.first { $0.id == claudeID }?.provider == .anthropic)
     }
 
+    @Test("A rebuilt Antigravity slot is labeled Antigravity and keeps the CLI identity for dedupe")
+    func rebuildAntigravity() throws {
+        let defaults = ephemeralDefaults()
+        let id = UUID()
+        let creds = CachedCredentials(accessToken: "", refreshToken: nil, expiresAt: nil, provider: .antigravity)
+        let migration = makeMigration(defaults: defaults,
+                                      credentialStore: InMemoryAccountCredentialStore([id: creds]),
+                                      legacyCreds: nil)
+
+        let account = try #require(migration.run().first)
+
+        #expect(account.provider == .antigravity)
+        #expect(account.label == "Antigravity")
+        #expect(account.accountUUID == "antigravity-cli")
+    }
+
     @Test("Save failure: legacy artifacts are NOT deleted and migration is not marked done")
     func saveFailureKeepsLegacy() {
         let defaults = ephemeralDefaults()

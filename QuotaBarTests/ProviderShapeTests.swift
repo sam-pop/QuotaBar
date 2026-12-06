@@ -27,10 +27,10 @@ struct ProviderShapeTests {
         #expect(rect.insetBy(dx: -0.01, dy: -0.01).contains(path.bounds))
     }
 
-    @Test("Both provider marks load from the asset catalog as template images")
+    @Test("Every provider mark loads from the asset catalog as a template image")
     func marksLoadAsTemplateImages() throws {
         #expect(ProviderShape.dot.image == nil)
-        for shape in [ProviderShape.claudeMark, .openAIMark] {
+        for shape in [ProviderShape.claudeMark, .openAIMark, .antigravityMark] {
             let image = try #require(shape.image, "\(shape)")
             #expect(image.isTemplate, "\(shape)")
             #expect(image.size.width > 0 && image.size.height > 0, "\(shape)")
@@ -40,7 +40,7 @@ struct ProviderShapeTests {
     @Test("A menu image is square at the asked point size, orange for Claude, template for OpenAI")
     func menuImages() throws {
         #expect(ProviderShape.dot.menuImage(pointSize: 14) == nil)
-        for shape in [ProviderShape.claudeMark, .openAIMark] {
+        for shape in [ProviderShape.claudeMark, .openAIMark, .antigravityMark] {
             let image = try #require(shape.menuImage(pointSize: 14), "\(shape)")
             #expect(image.size == NSSize(width: 14, height: 14), "\(shape)")
         }
@@ -68,6 +68,7 @@ struct ProviderShapeTests {
         #expect((claude.greenComponent * 1000).rounded() / 1000 == 0.467)   // 0x77
         #expect((claude.blueComponent * 1000).rounded() / 1000 == 0.341)    // 0x57
         #expect(ProviderShape.openAIMark.brandColor == nil)
+        #expect(ProviderShape.antigravityMark.brandColor == nil)
         #expect(ProviderShape.dot.brandColor == nil)
     }
 

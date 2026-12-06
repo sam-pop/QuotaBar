@@ -35,6 +35,7 @@ struct AccountRowView: View {
                 }
                 if accountView.history.count >= 2 { sparkline }
                 updatedLine(snapshot.fetchedAt)
+                if let message = accountView.inlineErrorMessage { errorBanner(message) }
             } else if case .error(let message) = accountView.state {
                 errorBanner(message)
             } else {
@@ -128,6 +129,7 @@ struct AccountRowView: View {
         switch viewModel.loginProvider(for: account.id) {
         case .anthropic: return "Opens claude.ai in your browser to sign in"
         case .openai: return "Opens auth.openai.com in your browser to sign in"
+        case .antigravity: return "Antigravity uses the agy CLI's own sign-in — run agy in Terminal"
         }
     }
 

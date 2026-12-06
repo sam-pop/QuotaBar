@@ -94,9 +94,9 @@ struct UsageMatrixView: View {
             if mixedProviders {
                 HStack(spacing: 3) {
                     // The same asset the menu bar draws, via `ProviderShape` so no asset name
-                    // is spelled out here. Claude's mark in its brand orange; OpenAI's brand
-                    // mark is black/white, so it takes the label's tertiary style. Never the
-                    // severity color.
+                    // is spelled out here. Claude's mark in its brand orange; every other
+                    // provider's mark (OpenAI, Antigravity) is drawn as a template in the
+                    // label's tertiary style. Never the severity color.
                     if let mark = ProviderShape.mark(for: account.provider, mixed: true).image {
                         Image(nsImage: mark)
                             .renderingMode(.template)
@@ -112,6 +112,10 @@ struct UsageMatrixView: View {
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
             }
             freshness(column, now: now)
+            if let message = column.inlineErrorMessage {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9)).foregroundStyle(.orange).lineLimit(3)
+            }
             // A separate line, not a replacement for the one above: staleness and the
             // per-account refresh button it carries stay visible for the entire 7-day
             // warning window, same as `AccountRowView`'s layout.
@@ -137,14 +141,15 @@ struct UsageMatrixView: View {
                 } label: {
                     pill(text: "Stale · \(ago)", systemImage: "arrow.clockwise", tint: .orange)
                 }
-                .buttonStyle(.plain).help("Refresh this account now")
+                .buttonStyle(.plain)
+                .help(column.errorMessage.map { "\($0)\nClick to refresh now." } ?? "Refresh this account now")
             } else {
                 Label("Updated \(ago)", systemImage: "circle.fill")
                     .font(.system(size: 9)).foregroundStyle(.secondary)
                     .labelStyle(DotLabelStyle())
             }
-        } else if case .error = column.state {
-            Text("Couldn't load").font(.system(size: 9)).foregroundStyle(.orange)
+        } else if let message = column.errorMessage {
+            Text("Couldn't load").font(.system(size: 9)).foregroundStyle(.orange).help(message)
         } else {
             Text("Loading…").font(.system(size: 9)).foregroundStyle(.tertiary)
         }
@@ -172,6 +177,7 @@ struct UsageMatrixView: View {
         switch viewModel.loginProvider(for: accountID) {
         case .anthropic: return "Opens claude.ai in your browser to sign in"
         case .openai: return "Opens auth.openai.com in your browser to sign in"
+        case .antigravity: return "Antigravity uses the agy CLI's own sign-in — run agy in Terminal"
         }
     }
 

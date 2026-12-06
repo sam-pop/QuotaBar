@@ -41,16 +41,19 @@ enum ProviderAdapterError: Error, Equatable {
     case unavailable(Provider)
 }
 
-/// Both providers' adapters. A struct with one field per provider rather than a dictionary,
+/// Every provider's adapter. A struct with one field per provider rather than a dictionary,
 /// so a lookup can never come back empty.
 struct ProviderAdapters: Sendable {
     var anthropic: ProviderAdapter
     var openai: ProviderAdapter
+    /// Defaulted so call sites that only exercise the two OAuth providers need not name it.
+    var antigravity: ProviderAdapter = .unavailable(.antigravity)
 
     func adapter(for provider: Provider) -> ProviderAdapter {
         switch provider {
         case .anthropic: return anthropic
         case .openai: return openai
+        case .antigravity: return antigravity
         }
     }
 }
@@ -103,5 +106,27 @@ enum OpenAIProvider {
                 }
                 return try await OpenAILoginService.performOAuthRefresh(refreshToken: refreshToken)
             })
+    }
+}
+
+/// The live Antigravity adapter: usage comes from the `agy` CLI, which keeps its own Google
+/// sign-in, so there is no login, exchange or refresh here, and the token is ignored.
+enum AntigravityProvider {
+    static let identity = AccountIdentity(uuid: "antigravity-cli", email: nil, displayName: "Antigravity")
+
+    static var adapter: ProviderAdapter {
+        adapter(run: { try await AntigravityCLI().run() })
+    }
+
+    /// `run` produces the CLI's stdout; tests inject it so they never spawn `agy`.
+    static func adapter(run: @escaping @Sendable () async throws -> Data) -> ProviderAdapter {
+        ProviderAdapter(
+            provider: .antigravity,
+            supportsPaste: false,
+            beginLogin: { _, _, _ in throw ProviderAdapterError.unavailable(.antigravity) },
+            exchange: { _, _ in throw ProviderAdapterError.unavailable(.antigravity) },
+            fetchIdentity: { _ in identity },
+            fetchUsage: { _ in try AntigravityUsageService.decode(try await run()) },
+            refreshToken: { _ in throw ProviderAdapterError.unavailable(.antigravity) })
     }
 }
