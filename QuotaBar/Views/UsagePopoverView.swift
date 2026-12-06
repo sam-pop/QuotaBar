@@ -185,7 +185,7 @@ struct UsagePopoverView: View {
             ViewThatFits(in: .horizontal) {
                 footerLayout(addSlot: .topRow, shortLoginLabel: false)
                 footerLayout(addSlot: .bottomRow, shortLoginLabel: false)
-                footerLayout(addSlot: .bottomRow, shortLoginLabel: true)
+                footerLayout(addSlot: .bottomRow, shortLoginLabel: true, compactPicker: true)
             }
         }
     }
@@ -214,14 +214,17 @@ struct UsagePopoverView: View {
         }
     }
 
-    private func footerLayout(addSlot: AddSlot, shortLoginLabel: Bool) -> some View {
+    /// `compactPicker` (the 320 pt single-account width): small segmented picker, no "Bar:"
+    /// caption — the picker keeps it as its help and accessibility label.
+    private func footerLayout(addSlot: AddSlot, shortLoginLabel: Bool, compactPicker: Bool = false) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 2) {
-                Text("Bar:").font(.caption2).foregroundStyle(.secondary)
+                if !compactPicker { Text("Bar:").font(.caption2).foregroundStyle(.secondary) }
                 Picker("", selection: $viewModel.menuBarDisplayMode) {
                     ForEach(MenuBarDisplayMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                .pickerStyle(.segmented).fixedSize()
+                .pickerStyle(.segmented).controlSize(compactPicker ? .small : .regular).fixedSize()
+                .help("Menu bar shows").accessibilityLabel("Menu bar shows")
                 if addSlot == .topRow { footerAddSlot }
                 Spacer(minLength: 8)
                 Toggle(shortLoginLabel ? "Login" : "Launch at login", isOn: Binding(
