@@ -18,9 +18,16 @@ struct UsagePopoverView: View {
     /// Grid plus its surrounding padding — the width the matrix actually needs.
     private var matrixOuterWidth: CGFloat { matrixGridWidth + Self.matrixHPadding }
 
-    /// The screen the popover opens on: `NSScreen.main` is the screen with the key window.
-    /// The fallback only matters headless (no screens attached).
-    private var visibleWidth: CGFloat { NSScreen.main?.visibleFrame.width ?? 1440 }
+    /// Visible width of the screen the popover's window is on, reported by `WindowScreenReader`.
+    /// `nil` until the window exists.
+    @State private var windowScreenWidth: CGFloat?
+
+    /// The popover's own screen, not `NSScreen.main` (the key window's screen), which on a
+    /// multi-display setup can be a wider display and overflow the narrower one.
+    /// The fallbacks cover the first layout pass before the window exists, and headless runs.
+    private var visibleWidth: CGFloat {
+        windowScreenWidth ?? NSScreen.main?.visibleFrame.width ?? 1440
+    }
 
     /// Single account keeps the original 320-pt column; 2+ accounts widen to fit the matrix,
     /// up to what the screen can show.
@@ -48,6 +55,7 @@ struct UsagePopoverView: View {
             footer.padding(.horizontal, 16).padding(.vertical, 10)
         }
         .frame(width: popoverWidth)
+        .background(WindowScreenReader { windowScreenWidth = $0 })
     }
 
     private var singleAccountList: some View {
@@ -193,6 +201,48 @@ struct UsagePopoverView: View {
                     .buttonStyle(.borderless).font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+/// Reports the visible width of the screen hosting this view's window: once when the view
+/// joins a window, and again whenever that window moves to another screen.
+private struct WindowScreenReader: NSViewRepresentable {
+    let onChange: (CGFloat?) -> Void
+
+    func makeNSView(context: Context) -> ReaderView { ReaderView(onChange: onChange) }
+    func updateNSView(_ nsView: ReaderView, context: Context) { nsView.onChange = onChange }
+
+    final class ReaderView: NSView {
+        var onChange: (CGFloat?) -> Void
+
+        init(onChange: @escaping (CGFloat?) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeScreenNotification,
+                                                      object: window)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
+                                                   name: NSWindow.didChangeScreenNotification,
+                                                   object: window)
+            screenChanged()
+        }
+
+        @objc private func screenChanged() {
+            let width = window?.screen?.visibleFrame.width
+            // Deferred: this can fire mid-layout, and SwiftUI state must not change during an update.
+            DispatchQueue.main.async { [onChange] in onChange(width) }
         }
     }
 }
