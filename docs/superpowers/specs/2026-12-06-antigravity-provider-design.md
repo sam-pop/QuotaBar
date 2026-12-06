@@ -52,7 +52,7 @@ Show Google Antigravity's quota in QuotaBar next to the Claude and OpenAI accoun
    - `limits` = one model-scoped line per group that has a weekly bucket, named by a short group
      label: "Gemini Models" → "Gemini", "Claude and GPT models" → "Claude + GPT", anything else →
      the group name unchanged. Percent = that group's weekly used %, resetsAt = its reset.
-     Only emitted when there are ≥ 2 groups (one group would just repeat the headline).
+     Only emitted when there are ≥ 2 such lines (one line would just repeat the headline).
    - No weekly bucket anywhere, `status != "SUCCESS"`, or undecodable JSON →
      `AntigravityCLIError` (below), never `UsageAPIError.noToken`/`.tokenExpired`/401–403 (those
      would show a "Log in again" pill that cannot work for this provider).

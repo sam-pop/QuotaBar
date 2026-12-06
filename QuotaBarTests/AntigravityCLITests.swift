@@ -59,6 +59,34 @@ struct AntigravityCLITests {
         #expect(Date().timeIntervalSince(start) < 5)
     }
 
+    @Test("A candidate that cannot be spawned is .failed, returned promptly")
+    func spawnFails() async throws {
+        // Executable bit set but no `#!` line and no Mach-O header: posix_spawn returns ENOEXEC
+        // (it has no /bin/sh fallback), so `process.run()` itself throws.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AntigravityCLITests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("agy")
+        try Data("not a program\n".utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+
+        let start = Date()
+        do {
+            _ = try await AntigravityCLI(candidates: [url.path]).run()
+            Issue.record("expected run() to throw")
+        } catch let error as AntigravityCLIError {
+            guard case .failed(let detail) = error else {
+                Issue.record("expected .failed, got \(error)")
+                return
+            }
+            // From the thrown spawn error, not a shell fallback's exit 127 / "command not found".
+            #expect(!detail.isEmpty)
+            #expect(!detail.hasPrefix("exit status"))
+            #expect(!detail.contains("not found"))
+        }
+        #expect(Date().timeIntervalSince(start) < 1)
+    }
+
     @Test("No existing candidate is .notInstalled")
     func notInstalled() async {
         await #expect(throws: AntigravityCLIError.notInstalled) {

@@ -108,7 +108,8 @@ struct AccountsViewModelAntigravityTests {
             Issue.record("expected a notice, got \(vm.addLoginState)")
             return
         }
-        #expect(message.contains("already tracked"))
+        // No login to refresh for a CLI account, so the notice must not claim one.
+        #expect(message == "“Antigravity” is already tracked.")
     }
 
     @Test("A failing probe shows the CLI's message and adds nothing")

@@ -94,9 +94,9 @@ struct UsageMatrixView: View {
             if mixedProviders {
                 HStack(spacing: 3) {
                     // The same asset the menu bar draws, via `ProviderShape` so no asset name
-                    // is spelled out here. Claude's mark in its brand orange; OpenAI's brand
-                    // mark is black/white, so it takes the label's tertiary style. Never the
-                    // severity color.
+                    // is spelled out here. Claude's mark in its brand orange; every other
+                    // provider's mark (OpenAI, Antigravity) is drawn as a template in the
+                    // label's tertiary style. Never the severity color.
                     if let mark = ProviderShape.mark(for: account.provider, mixed: true).image {
                         Image(nsImage: mark)
                             .renderingMode(.template)

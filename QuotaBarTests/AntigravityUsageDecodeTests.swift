@@ -67,6 +67,31 @@ struct AntigravityUsageDecodeTests {
         #expect(UsageSnapshot(from: response).modelLimits == nil)
     }
 
+    @Test("Two groups but only one weekly bucket emit no per-group lines")
+    func oneWeeklyLineHasNoLines() throws {
+        let groups = """
+        [{"name":"A","buckets":[\(bucket("weekly", 0.6))]},{"name":"B","buckets":[\(bucket("5h", 0.9))]}]
+        """
+        #expect(try AntigravityUsageService.decode(payload(groups)).limits == nil)
+    }
+
+    @Test("A fractional-seconds reset decodes to the right instant")
+    func fractionalReset() throws {
+        let groups = #"[{"name":"G","buckets":[\#(bucket("weekly", 0.5, "2026-12-07T01:34:14.123Z"))]}]"#
+        let snapshot = UsageSnapshot(from: try AntigravityUsageService.decode(payload(groups)))
+        // The re-emitted ISO-8601 string keeps whole seconds and drops the fraction.
+        #expect(snapshot.sevenDayResetsAt == date("2026-12-07T01:34:14Z"))
+    }
+
+    @Test("A reset at or before 1970-01-01T00:00:01Z is none; one second later is a reset")
+    func epochBoundary() throws {
+        let atBoundary = #"[{"name":"G","buckets":[\#(bucket("weekly", 0.5, "1970-01-01T00:00:01Z"))]}]"#
+        #expect(UsageSnapshot(from: try AntigravityUsageService.decode(payload(atBoundary))).sevenDayResetsAt == nil)
+        let after = #"[{"name":"G","buckets":[\#(bucket("weekly", 0.5, "1970-01-01T00:00:02Z"))]}]"#
+        #expect(UsageSnapshot(from: try AntigravityUsageService.decode(payload(after))).sevenDayResetsAt
+                == date("1970-01-01T00:00:02Z"))
+    }
+
     @Test("An exhausted bucket (0 remaining) reads 100%")
     func exhausted() throws {
         let groups = #"[{"name":"G","buckets":[\#(bucket("weekly", 0))]}]"#

@@ -657,8 +657,11 @@ final class AccountsViewModel: ObservableObject {
         // refreshes it instead of creating a second copy, while the same id or email under
         // another provider stays a separate account.
         if let existing = accounts.first(where: { $0.provider == provider && $0.accountUUID == identity.uuid }) {
-            await storeAndFinish(grant, for: existing.id, owner: nil,
-                                 notice: "“\(existing.label)” is already tracked — its login was refreshed.")
+            // A CLI-backed provider has no login to refresh.
+            let notice = provider == .antigravity
+                ? "“\(existing.label)” is already tracked."
+                : "“\(existing.label)” is already tracked — its login was refreshed."
+            await storeAndFinish(grant, for: existing.id, owner: nil, notice: notice)
             return
         }
 

@@ -69,13 +69,15 @@ enum AntigravityUsageService {
         guard let sevenDay = busiest("weekly", in: groups) else {
             throw AntigravityCLIError.unexpectedOutput
         }
-        let lines: [UsageLimitDTO]? = groups.count < 2 ? nil : groups.compactMap { group in
+        let lines = groups.compactMap { group in
             busiest("weekly", in: [group]).map { period in
                 UsageLimitDTO(percent: period.utilization, severity: nil, resetsAt: period.resetsAt,
                               scope: .init(model: .init(displayName: label(group.name))))
             }
         }
-        return UsageResponse(fiveHour: busiest("5h", in: groups), sevenDay: sevenDay, limits: lines)
+        // A single line would only repeat the weekly headline.
+        return UsageResponse(fiveHour: busiest("5h", in: groups), sevenDay: sevenDay,
+                             limits: lines.count < 2 ? nil : lines)
     }
 
     /// The `window` bucket with the highest used % across `groups`; ties keep the first.
