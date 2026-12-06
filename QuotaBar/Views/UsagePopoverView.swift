@@ -124,11 +124,14 @@ struct UsagePopoverView: View {
                     } label: { Label { Text("Antigravity") } icon: { providerMark(.antigravityMark) } }
                         .help("Reads quota from the Antigravity CLI (agy) — no sign-in here")
                 } label: {
-                    Label("Add account…", systemImage: "plus.circle")
+                    // A CLI probe has no login state to show, so the menu itself says it's busy.
+                    Label(viewModel.checkingCLIProvider.map { "Checking \($0.displayName)…" } ?? "Add account…",
+                          systemImage: "plus.circle")
                         .font(.system(size: 12, weight: .medium))
                         .frame(maxWidth: .infinity)
                 }
                 .controlSize(.small)
+                .disabled(viewModel.checkingCLIProvider != nil)
             } else {
                 LoginPill(viewModel: viewModel, accountID: nil)
             }

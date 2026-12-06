@@ -11,6 +11,8 @@ struct AccountsViewModelAntigravityTests {
         var runError: Error?
         /// When set, the next run parks until `release` is resumed.
         var holdNextRun = false
+        /// Parks the run with this 1-based number instead (2 = the first refresh after the probe).
+        var holdRun: Int?
         var release: CheckedContinuation<Void, Never>?
         var anthropicBeginCalls = 0
         var notifications: [UNNotificationRequest] = []
@@ -30,7 +32,7 @@ struct AccountsViewModelAntigravityTests {
     private func makeDeps(_ script: Script) -> AccountsViewModel.Dependencies {
         let antigravity = AntigravityProvider.adapter(run: {
             script.runCalls += 1
-            if script.holdNextRun {
+            if script.holdNextRun || script.holdRun == script.runCalls {
                 script.holdNextRun = false
                 await withCheckedContinuation { script.release = $0 }
             }
@@ -110,6 +112,8 @@ struct AccountsViewModelAntigravityTests {
         }
         // No login to refresh for a CLI account, so the notice must not claim one.
         #expect(message == "“Antigravity” is already tracked.")
+        // Only the first add posts "added"; the duplicate's notice is all it says.
+        #expect(script.notifications.filter { $0.content.title == "Antigravity: added" }.count == 1)
     }
 
     @Test("A failing probe shows the CLI's message and adds nothing")
@@ -161,6 +165,8 @@ struct AccountsViewModelAntigravityTests {
         let first = Task { await vm.addCLIAccount(provider: .antigravity) }
         while script.release == nil { await Task.yield() }
 
+        #expect(vm.checkingCLIProvider == .antigravity)    // the Add menu shows the probe running
+
         await vm.addCLIAccount(provider: .antigravity)      // second click, probe still running
         await vm.beginAddAccountLogin(provider: .anthropic)  // a browser login is refused too
         #expect(script.runCalls == 1)
@@ -171,6 +177,7 @@ struct AccountsViewModelAntigravityTests {
 
         #expect(vm.accounts.count == 1)
         #expect(vm.addLoginState == .idle)
+        #expect(vm.checkingCLIProvider == nil)
         // The gate reopens once the add is done.
         await vm.beginAddAccountLogin(provider: .anthropic)
         #expect(script.anthropicBeginCalls == 1)
@@ -189,5 +196,74 @@ struct AccountsViewModelAntigravityTests {
 
         #expect(vm.needsReAuth[account.id] == false)
         #expect(vm.loginAffordance(for: account.id) == .none)
+    }
+
+    @Test("The gate reopens once the probe is done, not after the post-add refresh")
+    func gateReleasedBeforeRefresh() async {
+        let script = Script()
+        script.holdRun = 2   // run 1 is the probe; run 2 is the new account's first refresh
+        let vm = makeVM(script, store: InMemoryAccountCredentialStore())
+
+        let add = Task { await vm.addCLIAccount(provider: .antigravity) }
+        while script.release == nil { await Task.yield() }
+        #expect(vm.accounts.count == 1)
+        #expect(vm.checkingCLIProvider == nil)
+
+        await vm.beginAddAccountLogin(provider: .anthropic)
+        #expect(script.anthropicBeginCalls == 1)
+        #expect(vm.addLoginState == .awaitingPaste)
+
+        script.release?.resume()
+        await add.value
+    }
+
+    @Test("Clicking Antigravity while another account's login is pending shows the busy notice")
+    func busyWhileReAuthPending() async {
+        let script = Script()
+        let vm = makeVM(script, store: InMemoryAccountCredentialStore())
+        // A re-auth for some account parks in paste mode, holding the one pending slot.
+        let other = UUID()
+        await vm.beginLogin(other)
+        #expect(vm.pendingLogin?.accountID == other)
+
+        await vm.addCLIAccount(provider: .antigravity)
+
+        #expect(script.runCalls == 0)
+        #expect(vm.addLoginState == .failed("Finish the login in progress first."))
+        #expect(vm.accounts.isEmpty)
+    }
+
+    @Test("Starting any add clears the previous add's error")
+    func addErrorClearedOnOAuthAdd() async {
+        let script = Script()
+        script.runError = AntigravityCLIError.notSignedIn
+        let vm = makeVM(script, store: InMemoryAccountCredentialStore())
+        await vm.addCLIAccount(provider: .antigravity)
+        #expect(vm.addAccountError != nil)
+
+        await vm.beginAddAccountLogin(provider: .anthropic)
+
+        #expect(vm.addAccountError == nil)
+    }
+
+    @Test("Only an Antigravity account with data and a failed refresh gets the inline error line")
+    func inlineError() {
+        let snapshot = UsageSnapshot(fiveHourPercent: nil, sevenDayPercent: 10, fiveHourResetsAt: nil,
+                                     sevenDayResetsAt: nil, fetchedAt: Date(timeIntervalSince1970: 0))
+        func view(_ provider: Provider, _ snapshot: UsageSnapshot?,
+                  _ state: AccountRuntime.LoadingState) -> AccountsViewModel.AccountView {
+            AccountsViewModel.AccountView(account: Account(label: "A", provider: provider), snapshot: snapshot,
+                                          state: state, history: [], refreshTokenExpiresAt: nil)
+        }
+        let failed = AccountRuntime.LoadingState.error("boom")
+
+        #expect(view(.antigravity, snapshot, failed).inlineErrorMessage == "boom")
+        #expect(view(.antigravity, nil, failed).inlineErrorMessage == nil)   // the error banner covers it
+        #expect(view(.antigravity, snapshot, .loaded(snapshot)).inlineErrorMessage == nil)
+        #expect(view(.anthropic, snapshot, failed).inlineErrorMessage == nil)
+        #expect(view(.openai, snapshot, failed).inlineErrorMessage == nil)
+        // Every provider exposes the message for the freshness tooltip.
+        #expect(view(.anthropic, snapshot, failed).errorMessage == "boom")
+        #expect(view(.anthropic, snapshot, .loaded(snapshot)).errorMessage == nil)
     }
 }

@@ -35,6 +35,7 @@ struct AccountRowView: View {
                 }
                 if accountView.history.count >= 2 { sparkline }
                 updatedLine(snapshot.fetchedAt)
+                if let message = accountView.inlineErrorMessage { errorBanner(message) }
             } else if case .error(let message) = accountView.state {
                 errorBanner(message)
             } else {
