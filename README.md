@@ -90,7 +90,7 @@ When your accounts span both providers, the menu bar marks each one with its pro
 
 ## Antigravity accounts
 
-**Add account… → Antigravity** needs the Antigravity CLI installed (`brew install --cask antigravity-cli`) and signed in — run `agy` once in Terminal to sign in. QuotaBar looks for `agy` in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`, and runs `agy usage --json` on each refresh. It never sees or stores Google credentials; there is no browser login, paste code, or **Log in again** pill for Antigravity. If `agy` isn't found, the account says so with the install command; if it fails (e.g. not signed in), it shows the first line of the CLI's error and a reminder to run `agy` in Terminal; a run that takes longer than 30 seconds is stopped.
+**Add account… → Antigravity** needs the Antigravity CLI installed (`brew install --cask antigravity-cli`) and signed in — run `agy` once in Terminal to sign in. QuotaBar looks for `agy` in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`, and runs `agy usage --json` on each refresh. It never sees or stores Google credentials; there is no browser login, paste code, or **Log in again** pill for Antigravity. If `agy` isn't found, the account says so with the install command; if `agy` isn't signed in, it says to run `agy` in Terminal to sign in; any other failure shows the first line of the CLI's error; a run that takes longer than 30 seconds is stopped. While **Add account… → Antigravity** checks the CLI, the menu reads **Checking Antigravity…**. Once the account has shown usage, a later failure appears as a line under its usage (and in the matrix column, under the freshness line) while the last numbers stay up and go stale.
 
 Antigravity reports a 5-hour and a weekly limit per model group. The 5-Hour and 7-Day rows show the group closest to its limit; when more than one group reports a weekly limit, each also gets its own weekly line, labeled **Gemini** or **Claude + GPT**, like a per-model limit. A limit that hasn't been used yet shows no reset countdown.
 
@@ -184,7 +184,7 @@ QuotaBar/
 │   ├── Models/
 │   │   ├── UsageData.swift          # API response + snapshot + history
 │   │   ├── Account.swift            # Account identity + AccountsStore (accounts.v1)
-│   │   ├── Provider.swift           # Which vendor an account belongs to (Claude / OpenAI)
+│   │   ├── Provider.swift           # Which vendor an account belongs to (Claude / OpenAI / Antigravity)
 │   │   └── AccountPersistence.swift # Per-account snapshot/history (namespaced)
 │   ├── Logic/                       # Pure, unit-tested units
 │   │   ├── MenuBarSelection.swift   # Which window a single account shows
@@ -213,6 +213,8 @@ QuotaBar/
 │   │   ├── OpenAIOAuthModels.swift  # OpenAI endpoints + pinned localhost:1455 redirect
 │   │   ├── OpenAILoginService.swift # OpenAI token exchange/refresh body + decoding
 │   │   ├── OpenAIUsageService.swift # ChatGPT rate-limit response → usage + identity
+│   │   ├── AntigravityCLI.swift     # Runs `agy usage --json` (fixed paths, no shell, timeout)
+│   │   ├── AntigravityUsageService.swift # `agy` output → usage; CLI error messages
 │   │   ├── ProfileService.swift     # GET /api/oauth/profile (account identity)
 │   │   └── UsageAPIService.swift    # Usage API client + error classification
 │   ├── ViewModels/
