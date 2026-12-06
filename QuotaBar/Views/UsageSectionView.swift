@@ -4,6 +4,9 @@ struct UsageSectionView: View {
     let title: String
     let percent: Int
     let resetsAt: Date?
+    /// The window's full length (`UsageForecast.fiveHourWindow` / `.sevenDayWindow`), for
+    /// the projection beside the countdown.
+    let window: TimeInterval
 
     var body: some View {
         // The whole section ticks every second so that, the instant `resetsAt` passes, the
@@ -37,6 +40,11 @@ struct UsageSectionView: View {
                     Text(UsageFormatting.liveCountdown(until: resetsAt, now: context.date))
                         .font(.system(.caption, design: .monospaced, weight: .medium))
                         .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if let forecast = UsageForecast.outcome(percent: Double(shown), resetsAt: resetsAt,
+                                                            window: window, now: context.date) {
+                        UsageForecastLabel(outcome: forecast)
+                    }
                 }
             }
         }
@@ -45,5 +53,30 @@ struct UsageSectionView: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color.primary.opacity(0.04))
         )
+    }
+}
+
+/// The "projected 100% in …" / "lasts" note beside a window's reset countdown. Warning
+/// triangle in the app's usual warning symbol and orange, muted so it stays secondary to the
+/// severity-colored numbers; "lasts" sits in the tertiary style.
+struct UsageForecastLabel: View {
+    let outcome: UsageForecast.Outcome
+
+    var body: some View {
+        Group {
+            switch outcome {
+            case .runsOut:
+                HStack(spacing: 2) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 7))
+                    Text(outcome.text)
+                }
+                .foregroundStyle(Color.orange.opacity(0.75))
+            case .lasts:
+                Text(outcome.text).foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 9))
+        .lineLimit(1)
+        .help(outcome.help)
     }
 }

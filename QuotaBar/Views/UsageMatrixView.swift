@@ -19,6 +19,7 @@ struct UsageMatrixView: View {
     private struct CellData {
         let percent: Int
         let resetsAt: Date?
+        let window: TimeInterval
     }
 
     /// Same rule as the menu bar: name the provider only when there is more than one.
@@ -35,17 +36,20 @@ struct UsageMatrixView: View {
                 headerRow(now: now)
                 metricRow(title: "5-Hour", subtitle: "session", now: now) { snap in
                     snap.fiveHourEffectivePercent(now: now).map {
-                        CellData(percent: $0, resetsAt: snap.fiveHourResetsAt)
+                        CellData(percent: $0, resetsAt: snap.fiveHourResetsAt,
+                                 window: UsageForecast.fiveHourWindow)
                     }
                 }
                 // Per-model limits are weekly windows, so they live inside this row's cells
                 // rather than in rows of their own.
                 metricRow(title: "7-Day", subtitle: "weekly", now: now, perModel: true) { snap in
                     CellData(percent: snap.sevenDayEffectivePercent(now: now),
-                             resetsAt: snap.sevenDayResetsAt)
+                             resetsAt: snap.sevenDayResetsAt,
+                             window: UsageForecast.sevenDayWindow)
                 }
                 trendRow
             }
+            .background(alignment: .topLeading) { providerTints }
         }
     }
 
@@ -217,9 +221,7 @@ struct UsageMatrixView: View {
                         }
                     }
                     ProgressBarView(percent: data.percent, color: color)
-                    Text("resets \(UsageFormatting.resetCountdown(until: data.resetsAt))")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary).lineLimit(1)
+                    resetsLine(data, now: now)
                     // Per-model lines, in the order the snapshot lists them. Secondary weight
                     // throughout: these are a breakdown of the row above, and PEAK stays on the
                     // shared rows. A column without model limits renders nothing at all.
@@ -238,6 +240,31 @@ struct UsageMatrixView: View {
             if leader {
                 Capsule().fill(Color.orange).frame(width: 2.5).padding(.vertical, 8)
             }
+        }
+    }
+
+    /// "resets …" with the window's forecast right-aligned beside it; a long "projected 100%
+    /// in …" doesn't fit a column beside the countdown, so it drops to its own line.
+    @ViewBuilder
+    private func resetsLine(_ data: CellData, now: Date) -> some View {
+        let resets = Text("resets \(UsageFormatting.resetCountdown(until: data.resetsAt))")
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(.tertiary).lineLimit(1)
+        if let forecast = UsageForecast.outcome(percent: Double(data.percent), resetsAt: data.resetsAt,
+                                                window: data.window, now: now) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    resets
+                    Spacer(minLength: 4)
+                    UsageForecastLabel(outcome: forecast)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    resets
+                    UsageForecastLabel(outcome: forecast)
+                }
+            }
+        } else {
+            resets
         }
     }
 
@@ -284,6 +311,20 @@ struct UsageMatrixView: View {
     }
 
     // MARK: - Shared cell scaffolding
+
+    /// A full-height wash behind each account column in its provider's tint, laid out with
+    /// the same widths as the rows (label column, then divider + column per account).
+    private var providerTints: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: Self.labelWidth)
+            ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
+                if index > 0 { Color.clear.frame(width: 0.5) }
+                Color(nsColor: ProviderShape.columnTint(for: column.account.provider))
+                    .frame(width: Self.columnWidth)
+            }
+        }
+        .allowsHitTesting(false)
+    }
 
     private func labelCell(_ title: String, _ subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
