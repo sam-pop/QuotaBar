@@ -26,6 +26,8 @@ It signs in on its own — a browser OAuth login (authorization code + PKCE) str
 - Compact multi-account menu bar (`P 45% · W 82%`) with editable per-account prefixes
 - Color-coded (green / yellow / red) by usage level
 - Live reset countdowns that tick every second
+- A projected-100% warning under each bar when the current pace would hit the limit before it resets
+- Columns tinted by provider (Claude orange, OpenAI neutral, Antigravity blue), and a Trend row you can collapse
 - Menu-bar display modes — **Auto** (whichever window is higher), **5h**, or **7d**
 - Per-account, per-window system notifications at configurable thresholds (default 80% and 90%)
 - Proactive token refresh before expiry, with a reactive 401/403 fallback
@@ -104,9 +106,9 @@ The CLI's output carries no account email, so the account is labeled **Antigravi
 
 ![Menu bar — Bars mode](screenshots/menubar-bars.png)
 
-**Popover** — accounts side by side, one row per usage window so the same stat is easy to compare; the higher account in each row is flagged `PEAK`, and an account whose login has expired gets a one-tap **Log in again** pill:
+**Popover** — accounts side by side, one row per usage window so the same stat is easy to compare. Each column is faintly tinted by provider; the higher account in each row is flagged `PEAK`; an account whose login has expired gets a one-tap **Log in again** pill. Under each bar, **lasts** means you'll reach the reset at your current pace, and **⚠ projected 100% in …** means you won't. Click **Trend** to collapse the sparkline row (remembered across launches):
 
-<img src="screenshots/popover-matrix.png" width="606" alt="Multi-account comparison popover with Claude and OpenAI accounts">
+<img src="screenshots/popover-four-accounts.png" width="780" alt="Multi-account popover with two Claude accounts, an OpenAI account and an Antigravity account, sample data">
 
 ## How It Works
 
@@ -157,7 +159,9 @@ auth.openai.com                     │
 | **Independent token refresh** | Each account refreshes proactively before expiry; reactive 401/403 fallback; breaker trips only on real rejections |
 | **Identity-guarded re-auth** | Re-authing a dead login verifies the browser signed into the right account before overwriting anything, once its identity is known |
 | **Exponential backoff** | Retries transient errors with jittered backoff; auth errors take the token-refresh path |
-| **24h sparkline** | Per account; samples every 5min, up to 288 points |
+| **24h sparkline** | Per account; samples every 5min, up to 288 points; the matrix's Trend row collapses with one click |
+| **Run-out forecast** | Linear projection from the usage so far in the window: `⚠ projected 100% in 2d 10h` if it beats the reset, otherwise `lasts`; hidden for the first 10% of a window |
+| **Dead-login detection** | When both tokens are past expiry and the refresh is rejected, the account shows **Log in again** instead of retrying a dead token |
 | **Namespaced persistence** | Last data + history saved per account in UserDefaults |
 | **Graceful errors** | Shows stale data + error banner instead of a blank screen |
 
@@ -192,6 +196,7 @@ QuotaBar/
 │   │   ├── MultiAccountMenuBar.swift# Prefix dedupe + compact composition
 │   │   ├── UsageComparison.swift    # Matrix popover: per-row leaders, model unions
 │   │   ├── UsageFormatting.swift    # Countdown / "updated" formatters
+│   │   ├── UsageForecast.swift      # Projected-100% vs. reset (run-out forecast)
 │   │   ├── ThresholdTracker.swift   # Per-window threshold crossings + hysteresis
 │   │   ├── HistoryBuffer.swift      # 5-min sampling, 288-point cap
 │   │   ├── RefreshCircuitBreaker.swift # Trip-on-rejection + timed re-arm
