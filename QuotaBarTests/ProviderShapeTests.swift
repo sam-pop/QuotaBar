@@ -102,6 +102,30 @@ struct ProviderShapeTests {
         })
     }
 
+    @Test("Matrix column tints: Claude orange, OpenAI primary, Antigravity blue; subtler in light mode")
+    func columnTints() throws {
+        func resolved(_ provider: Provider, _ name: NSAppearance.Name) throws -> NSColor {
+            var color: NSColor?
+            try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                color = ProviderShape.columnTint(for: provider).usingColorSpace(.sRGB)
+            }
+            return try #require(color)
+        }
+        func check(_ provider: Provider, rgb: UInt32, alpha: CGFloat, _ name: NSAppearance.Name) throws {
+            let c = try resolved(provider, name)
+            let want = [(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF].map { CGFloat($0) / 255 }
+            let got = [c.redComponent, c.greenComponent, c.blueComponent]
+            #expect(zip(got, want).allSatisfy { abs($0 - $1) < 0.005 }, "\(provider) \(name): \(got)")
+            #expect(abs(c.alphaComponent - alpha) < 0.001, "\(provider) \(name): \(c.alphaComponent)")
+        }
+        try check(.anthropic, rgb: 0xD9_77_57, alpha: 0.07, .darkAqua)
+        try check(.anthropic, rgb: 0xD9_77_57, alpha: 0.05, .aqua)
+        try check(.antigravity, rgb: 0x4A_9E_FF, alpha: 0.07, .darkAqua)
+        try check(.antigravity, rgb: 0x4A_9E_FF, alpha: 0.05, .aqua)
+        try check(.openai, rgb: 0xFF_FF_FF, alpha: 0.035, .darkAqua)
+        try check(.openai, rgb: 0x00_00_00, alpha: 0.03, .aqua)
+    }
+
     @Test("A mixed-provider bar is wider than the same accounts under one provider")
     func mixedBarDrawsGlyph() {
         let a = Account(label: "P", provider: .anthropic)

@@ -27,6 +27,23 @@ enum ProviderShape: Equatable {
     /// Claude's brand orange, as listed by simple-icons (#D97757).
     static let claudeBrand = NSColor(srgbRed: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x57 / 255.0, alpha: 1)
 
+    /// Background wash behind a provider's column in the multi-account matrix. Claude's
+    /// orange and Antigravity's blue (#4A9EFF) at 7% in dark mode, 5% in light mode (the
+    /// same alpha reads stronger over a light background); OpenAI, which has no brand color,
+    /// in the primary label hue — white at 3.5% in dark, black at 3% in light.
+    static func columnTint(for provider: Provider) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            switch provider {
+            case .anthropic: return claudeBrand.withAlphaComponent(dark ? 0.07 : 0.05)
+            case .antigravity: return antigravityBlue.withAlphaComponent(dark ? 0.07 : 0.05)
+            case .openai: return dark ? NSColor(white: 1, alpha: 0.035) : NSColor(white: 0, alpha: 0.03)
+            }
+        }
+    }
+
+    private static let antigravityBlue = NSColor(srgbRed: 0x4A / 255.0, green: 0x9E / 255.0, blue: 0xFF / 255.0, alpha: 1)
+
     /// Brand color for marks that have one; `nil` draws in the label color. Never the
     /// severity color.
     var brandColor: NSColor? {
