@@ -1,6 +1,6 @@
 # QuotaBar
 
-A lightweight macOS menu bar app that shows your Claude and OpenAI (Codex) usage limits at a glance. Zero dependencies — just Apple frameworks.
+A lightweight macOS menu bar app that shows your Claude, OpenAI (Codex) and Google Antigravity usage limits at a glance. Zero dependencies — just Apple frameworks.
 
 > Formerly ClaudeUsageBar; renamed when OpenAI/Codex support landed. Existing installs keep working — the bundle identifier and Keychain item are unchanged.
 
@@ -13,7 +13,7 @@ A lightweight macOS menu bar app that shows your Claude and OpenAI (Codex) usage
 
 QuotaBar sits in your menu bar showing a usage window and its reset countdown. Click to see full details — both usage windows, color-coded progress bars, live countdowns, and a 24-hour usage trend sparkline.
 
-It signs in on its own — a browser OAuth login (authorization code + PKCE) straight to Anthropic or OpenAI — and calls the usage API directly. Claude Code doesn't need to be installed, or logged in, or running.
+It signs in on its own — a browser OAuth login (authorization code + PKCE) straight to Anthropic or OpenAI — and calls the usage API directly. Claude Code doesn't need to be installed, or logged in, or running. Antigravity is the exception: QuotaBar reads it from the Antigravity CLI instead of signing in itself (see [Antigravity accounts](#antigravity-accounts)).
 
 **Multiple accounts.** Track more than one Claude account at once (e.g. personal + work). Each is signed in independently through its own browser login and refreshes independently, so nothing about one account affects another. With one account the menu bar is unchanged; with two or more it shows a compact per-account summary like `P 45% · W 82%`, with a full breakdown per account in the popover. See [Multiple accounts](#multiple-accounts).
 
@@ -22,6 +22,7 @@ It signs in on its own — a browser OAuth login (authorization code + PKCE) str
 - Sign in with just a browser — no Claude Code CLI, install, or login required
 - Track one or more Claude accounts, each signed in and refreshing independently
 - Track OpenAI / Codex accounts alongside Claude accounts — sign in with your ChatGPT account
+- Track a Google Antigravity account, read from the Antigravity CLI (`agy`)
 - Compact multi-account menu bar (`P 45% · W 82%`) with editable per-account prefixes
 - Color-coded (green / yellow / red) by usage level
 - Live reset countdowns that tick every second
@@ -46,7 +47,7 @@ Or just `make run` to build and launch without installing.
 ## Usage
 
 1. **Launch the app** — appears in your menu bar, empty
-2. Click the menu bar icon, then **Add account… → Claude** — approve the sign-in in the browser tab that opens
+2. Click the menu bar icon, then **Add account… → Claude** — approve the sign-in in the browser tab that opens. (**OpenAI / Codex** works the same way; **Antigravity** needs no sign-in here — see [Antigravity accounts](#antigravity-accounts).)
 3. **Allow notifications** — for usage threshold alerts
 
 ## Multiple accounts
@@ -86,6 +87,14 @@ The browser's current ChatGPT session decides which account signs in. To add a *
 OpenAI shows a 5-hour and a weekly window, which land on the same rows as Claude's. Some ChatGPT plans have only the weekly limit; for those accounts the app shows just the 7-day window — no 5-hour section in the popover, a `—` in the 5-Hour row of the comparison view, and the menu bar shows the 7-day number with a `7d` tag. OpenAI does not report a login expiry, so OpenAI accounts show no "login expires in" countdown; a login that stops refreshing gets the same red **Log in again** pill.
 
 When your accounts span both providers, the menu bar marks each one with its provider's logo (Claude in its brand orange, OpenAI monochrome; never tinted by usage level) instead of a dot, and each column in the popover gets a provider chip. With one provider, nothing changes.
+
+## Antigravity accounts
+
+**Add account… → Antigravity** needs the Antigravity CLI installed (`brew install --cask antigravity-cli`) and signed in — run `agy` once in Terminal to sign in. QuotaBar looks for `agy` in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`, and runs `agy usage --json` on each refresh. It never sees or stores Google credentials; there is no browser login, paste code, or **Log in again** pill for Antigravity. If `agy` isn't found, the account says so with the install command; if it fails (e.g. not signed in), it shows the first line of the CLI's error and a reminder to run `agy` in Terminal; a run that takes longer than 30 seconds is stopped.
+
+Antigravity reports a 5-hour and a weekly limit per model group. The 5-Hour and 7-Day rows show the group closest to its limit; when more than one group reports a weekly limit, each also gets its own weekly line, labeled **Gemini** or **Claude + GPT**, like a per-model limit. A limit that hasn't been used yet shows no reset countdown.
+
+The CLI's output carries no account email, so the account is labeled **Antigravity** and shows no email. QuotaBar tracks one Antigravity account — the one `agy` is signed into; adding it again just says it's already tracked. With accounts from more than one provider, it gets the Gemini mark, monochrome like OpenAI's.
 
 ## Screenshots
 
@@ -253,4 +262,4 @@ CI runs the same build + test on every push and pull request (see the badge abov
 
 MIT
 
-Provider marks are from [simple-icons](https://simple-icons.org) (CC0). Claude and OpenAI logos are trademarks of Anthropic and OpenAI respectively and are used only to identify each account's provider.
+Provider marks are from [simple-icons](https://simple-icons.org) (CC0), including the "Google Gemini" mark used for Antigravity. Claude, OpenAI and Gemini logos are trademarks of Anthropic, OpenAI and Google respectively and are used only to identify each account's provider.
