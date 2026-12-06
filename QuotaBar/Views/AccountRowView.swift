@@ -137,15 +137,19 @@ struct AccountRowView: View {
     // MARK: - Usage
 
     private func usageSections(_ snapshot: UsageSnapshot) -> some View {
-        VStack(spacing: 10) {
+        // Same gate as `LoginPill` above: while it shows, the forecast is hidden.
+        let loginNeeded = viewModel.loginAffordance(for: account.id) != .none
+        return VStack(spacing: 10) {
             if let fiveHourPercent = snapshot.fiveHourPercent {
                 UsageSectionView(title: "5-Hour Window", percent: fiveHourPercent,
                                  resetsAt: snapshot.fiveHourResetsAt,
-                                 window: UsageForecast.fiveHourWindow)
+                                 window: UsageForecast.fiveHourWindow,
+                                 fetchedAt: snapshot.fetchedAt, loginNeeded: loginNeeded)
             }
             UsageSectionView(title: "7-Day Window", percent: snapshot.sevenDayPercent,
                              resetsAt: snapshot.sevenDayResetsAt,
-                             window: UsageForecast.sevenDayWindow)
+                             window: UsageForecast.sevenDayWindow,
+                             fetchedAt: snapshot.fetchedAt, loginNeeded: loginNeeded)
         }
     }
 

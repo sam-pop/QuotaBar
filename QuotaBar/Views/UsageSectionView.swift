@@ -7,6 +7,11 @@ struct UsageSectionView: View {
     /// The window's full length (`UsageForecast.fiveHourWindow` / `.sevenDayWindow`), for
     /// the projection beside the countdown.
     let window: TimeInterval
+    /// The snapshot's fetch time: the projection is made as of then, and hidden once the
+    /// data is stale (`UsageSnapshot.isStale`).
+    let fetchedAt: Date
+    /// True while the account needs a login (the `LoginPill` is showing); hides the projection.
+    let loginNeeded: Bool
 
     var body: some View {
         // The whole section ticks every second so that, the instant `resetsAt` passes, the
@@ -41,8 +46,10 @@ struct UsageSectionView: View {
                         .font(.system(.caption, design: .monospaced, weight: .medium))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    if let forecast = UsageForecast.outcome(percent: Double(shown), resetsAt: resetsAt,
-                                                            window: window, now: context.date) {
+                    if !loginNeeded, !UsageSnapshot.isStale(fetchedAt: fetchedAt, now: context.date),
+                       let forecast = UsageForecast.outcome(percent: Double(shown), resetsAt: resetsAt,
+                                                            window: window, fetchedAt: fetchedAt,
+                                                            now: context.date) {
                         UsageForecastLabel(outcome: forecast)
                     }
                 }

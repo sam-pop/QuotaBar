@@ -20,6 +20,7 @@ struct UsageMatrixView: View {
         let percent: Int
         let resetsAt: Date?
         let window: TimeInterval
+        let fetchedAt: Date
     }
 
     /// Same rule as the menu bar: name the provider only when there is more than one.
@@ -39,7 +40,7 @@ struct UsageMatrixView: View {
                 metricRow(title: "5-Hour", subtitle: "session", now: now) { snap in
                     snap.fiveHourEffectivePercent(now: now).map {
                         CellData(percent: $0, resetsAt: snap.fiveHourResetsAt,
-                                 window: UsageForecast.fiveHourWindow)
+                                 window: UsageForecast.fiveHourWindow, fetchedAt: snap.fetchedAt)
                     }
                 }
                 // Per-model limits are weekly windows, so they live inside this row's cells
@@ -47,7 +48,7 @@ struct UsageMatrixView: View {
                 metricRow(title: "7-Day", subtitle: "weekly", now: now, perModel: true) { snap in
                     CellData(percent: snap.sevenDayEffectivePercent(now: now),
                              resetsAt: snap.sevenDayResetsAt,
-                             window: UsageForecast.sevenDayWindow)
+                             window: UsageForecast.sevenDayWindow, fetchedAt: snap.fetchedAt)
                 }
                 trendRow
             }
@@ -139,7 +140,7 @@ struct UsageMatrixView: View {
         if viewModel.loginAffordance(for: column.account.id) != .none {
             LoginPill(viewModel: viewModel, accountID: column.account.id, layout: .compact)
         } else if let snapshot = column.snapshot {
-            let stale = now.timeIntervalSince(snapshot.fetchedAt) > 300
+            let stale = UsageSnapshot.isStale(fetchedAt: snapshot.fetchedAt, now: now)
             let ago = UsageFormatting.lastUpdatedText(since: snapshot.fetchedAt, now: now)
             if stale {
                 Button {
@@ -200,6 +201,7 @@ struct UsageMatrixView: View {
             ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
                 columnDivider(index)
                 metricCell(data[index], leader: flags[index], now: now,
+                           loginNeeded: viewModel.loginAffordance(for: column.account.id) != .none,
                            models: perModel ? (column.snapshot?.modelLimits ?? []) : [])
             }
         }
@@ -207,7 +209,8 @@ struct UsageMatrixView: View {
     }
 
     @ViewBuilder
-    private func metricCell(_ data: CellData?, leader: Bool, now: Date, models: [ModelLimit]) -> some View {
+    private func metricCell(_ data: CellData?, leader: Bool, now: Date, loginNeeded: Bool,
+                            models: [ModelLimit]) -> some View {
         Group {
             if let data {
                 let color: Color = UsageColor.level(data.percent)
@@ -223,7 +226,7 @@ struct UsageMatrixView: View {
                         }
                     }
                     ProgressBarView(percent: data.percent, color: color)
-                    resetsLine(data, now: now)
+                    resetsLine(data, now: now, loginNeeded: loginNeeded)
                     // Per-model lines, in the order the snapshot lists them. Secondary weight
                     // throughout: these are a breakdown of the row above, and PEAK stays on the
                     // shared rows. A column without model limits renders nothing at all.
@@ -246,14 +249,16 @@ struct UsageMatrixView: View {
     }
 
     /// "resets …" with the window's forecast right-aligned beside it; a long "projected 100%
-    /// in …" doesn't fit a column beside the countdown, so it drops to its own line.
+    /// in …" doesn't fit a column beside the countdown, so it drops to its own line. No
+    /// forecast while the header shows the "Stale" pill or a `LoginPill`.
     @ViewBuilder
-    private func resetsLine(_ data: CellData, now: Date) -> some View {
+    private func resetsLine(_ data: CellData, now: Date, loginNeeded: Bool) -> some View {
         let resets = Text("resets \(UsageFormatting.resetCountdown(until: data.resetsAt))")
             .font(.system(size: 10, design: .monospaced))
             .foregroundStyle(.tertiary).lineLimit(1)
-        if let forecast = UsageForecast.outcome(percent: Double(data.percent), resetsAt: data.resetsAt,
-                                                window: data.window, now: now) {
+        if !loginNeeded, !UsageSnapshot.isStale(fetchedAt: data.fetchedAt, now: now),
+           let forecast = UsageForecast.outcome(percent: Double(data.percent), resetsAt: data.resetsAt,
+                                                window: data.window, fetchedAt: data.fetchedAt, now: now) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     resets
@@ -317,14 +322,15 @@ struct UsageMatrixView: View {
                     .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
                     .padding(.top, 3)
             }
+            .padding(.leading, 4).padding(.trailing, 6).padding(.top, 11)
+            .frame(width: Self.labelWidth, alignment: .leading)
+            .frame(maxHeight: .infinity, alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(shown ? "Hide trend" : "Show trend")
-        .accessibilityLabel(shown ? "Hide trend" : "Show trend")
-        .padding(.leading, 4).padding(.trailing, 6).padding(.top, 11)
-        .frame(width: Self.labelWidth, alignment: .leading)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .accessibilityLabel("Trend")
+        .accessibilityValue(shown ? "expanded" : "collapsed")
     }
 
     private var trendCells: some View {

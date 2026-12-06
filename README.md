@@ -160,7 +160,7 @@ auth.openai.com                     │
 | **Identity-guarded re-auth** | Re-authing a dead login verifies the browser signed into the right account before overwriting anything, once its identity is known |
 | **Exponential backoff** | Retries transient errors with jittered backoff; auth errors take the token-refresh path |
 | **24h sparkline** | Per account; samples every 5min, up to 288 points; the matrix's Trend row collapses with one click |
-| **Run-out forecast** | Linear projection from the usage so far in the window: `⚠ projected 100% in 2d 10h` if it beats the reset, otherwise `lasts`; hidden for the first 10% of a window |
+| **Run-out forecast** | Linear projection from the usage so far in the window: `⚠ projected 100% in 2d 10h` if it beats the reset, otherwise `lasts`; projected as of the last fetch, and hidden for the first 10% of a window, when the data is stale, or while the account needs a login |
 | **Dead-login detection** | When both tokens are past expiry and the refresh is rejected, the account shows **Log in again** instead of retrying a dead token |
 | **Namespaced persistence** | Last data + history saved per account in UserDefaults |
 | **Graceful errors** | Shows stale data + error banner instead of a blank screen |

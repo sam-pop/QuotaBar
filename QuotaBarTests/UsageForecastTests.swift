@@ -10,13 +10,12 @@ struct UsageForecastTests {
 
     private func forecast(_ percent: Double, resetIn seconds: TimeInterval?, window: TimeInterval) -> UsageForecast.Outcome? {
         UsageForecast.outcome(percent: percent, resetsAt: seconds.map { now.addingTimeInterval($0) },
-                              window: window, now: now)
+                              window: window, fetchedAt: now, now: now)
     }
 
-    @Test("Window lengths are 5 hours and 7 days")
-    func windowLengths() {
-        #expect(fiveHour == 18_000)
-        #expect(sevenDay == 604_800)
+    private func runsOutSeconds(_ outcome: UsageForecast.Outcome?) -> TimeInterval? {
+        if case .runsOut(let seconds) = outcome { return seconds }
+        return nil
     }
 
     @Test("Worked example: 7-day window, 61% used, reset in 76 h runs out in about 59 h")
@@ -89,6 +88,45 @@ struct UsageForecastTests {
         if case .runsOut = forecast(51, resetIn: 9000, window: fiveHour) {} else {
             Issue.record("51% should run out")
         }
+    }
+
+    @Test("Between fetches the projection only counts down with now")
+    func countsDownFromFetch() throws {
+        // Fetched at `now`: 7-day window, 61% used, reset in 76 h → 100% about 58.8 h after the fetch.
+        let resetsAt = now.addingTimeInterval(76 * 3600)
+        let early = try #require(runsOutSeconds(UsageForecast.outcome(
+            percent: 61, resetsAt: resetsAt, window: sevenDay, fetchedAt: now, now: now.addingTimeInterval(600))))
+        let later = try #require(runsOutSeconds(UsageForecast.outcome(
+            percent: 61, resetsAt: resetsAt, window: sevenDay, fetchedAt: now, now: now.addingTimeInterval(600 + 3600))))
+        #expect(abs((early - later) - 3600) < 0.001)
+    }
+
+    @Test("Old data keeps its fetch-time projection instead of drifting to lasts")
+    func staleDataDoesNotDrift() throws {
+        let resetsAt = now.addingTimeInterval(76 * 3600)
+        let atFetch = try #require(runsOutSeconds(forecast(61, resetIn: 76 * 3600, window: sevenDay)))
+        // 30 h with no new fetch: still runs out, at the same instant.
+        let after30h = try #require(runsOutSeconds(UsageForecast.outcome(
+            percent: 61, resetsAt: resetsAt, window: sevenDay, fetchedAt: now, now: now.addingTimeInterval(30 * 3600))))
+        #expect(abs(after30h - (atFetch - 30 * 3600)) < 0.001)
+        // Past the projected instant but before the reset (a dead login): runs out, under a minute.
+        let after70h = UsageForecast.outcome(
+            percent: 61, resetsAt: resetsAt, window: sevenDay, fetchedAt: now, now: now.addingTimeInterval(70 * 3600))
+        #expect(after70h == .runsOut(in: 0))
+    }
+
+    @Test("The too-early rule is judged at the fetch, not at now")
+    func tooEarlyAtFetch() {
+        // Fetched 1 h into a 7-day window (under 10%); 2 days later it is still too early to say.
+        let resetsAt = now.addingTimeInterval(sevenDay - 3600)
+        #expect(UsageForecast.outcome(percent: 50, resetsAt: resetsAt, window: sevenDay,
+                                      fetchedAt: now, now: now.addingTimeInterval(2 * 86400)) == nil)
+    }
+
+    @Test("Under a minute reads <1m, not now")
+    func underAMinute() {
+        #expect(UsageForecast.Outcome.runsOut(in: 30).text == "projected 100% in <1m")
+        #expect(UsageForecast.Outcome.runsOut(in: 0).text == "projected 100% in <1m")
     }
 
     @Test("Text uses the reset countdown style; tooltips explain the basis")
