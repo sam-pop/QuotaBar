@@ -437,4 +437,169 @@ struct AccountRuntimeTests {
         #expect(runtime.needsReAuth == false)
         #expect(runtime.snapshot?.fiveHourPercent == 42)
     }
+
+    // MARK: - Dead login (access + refresh token both past expiry)
+
+    /// Runtime over one stored credential at the suite's fixed clock.
+    private func makeExpiryRuntime(
+        expiresAt: Date?,
+        refreshTokenExpiresAt: Date?,
+        refresh: @escaping (CachedCredentials) async throws -> CachedCredentials,
+        fetch: @escaping (String) async throws -> UsageResponse,
+        breaker: RefreshCircuitBreaker = RefreshCircuitBreaker()
+    ) -> AccountRuntime {
+        let id = UUID()
+        let store = InMemoryAccountCredentialStore([
+            id: CachedCredentials(accessToken: "sk-ant-oat01-old", refreshToken: "r",
+                                  expiresAt: expiresAt, refreshTokenExpiresAt: refreshTokenExpiresAt)
+        ])
+        let deps = AccountRuntime.Dependencies(fetchUsage: fetch, refreshToken: refresh, now: { self.t0 })
+        return AccountRuntime(id: id, credentials: AccountCredentialManager(store: store),
+                              persistence: AccountPersistence(defaults: ephemeralDefaults(), accountID: id),
+                              deps: deps, breaker: breaker)
+    }
+
+    @Test("Access and refresh token both expired and the refresh fails: re-auth, no usage fetch")
+    func deadLoginSkipsFetch() async {
+        let now = t0
+        var fetchCalls = 0
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(-3600),
+            refreshTokenExpiresAt: now.addingTimeInterval(-60),
+            refresh: { _ in throw KeychainServiceError.noRefreshToken },
+            fetch: { _ in fetchCalls += 1; throw UsageAPIError.invalidResponse(429) })
+
+        await runtime.refresh()
+
+        #expect(runtime.needsReAuth == true)
+        if case .error = runtime.state {} else { Issue.record("expected .error, got \(runtime.state)") }
+        #expect(fetchCalls == 0)
+    }
+
+    @Test("Expired access token with a live refresh token: refresh succeeds, fetch uses the new token")
+    func expiredAccessLiveRefresh() async {
+        let now = t0
+        var fetchedWith: [String] = []
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(-3600),
+            refreshTokenExpiresAt: now.addingTimeInterval(86_400),
+            refresh: { old in
+                CachedCredentials(accessToken: "sk-ant-oat01-new", refreshToken: old.refreshToken,
+                                  expiresAt: now.addingTimeInterval(3600),
+                                  refreshTokenExpiresAt: now.addingTimeInterval(28 * 86_400))
+            },
+            fetch: { token in fetchedWith.append(token); return self.response(five: 10, seven: 20) })
+
+        await runtime.refresh()
+
+        #expect(fetchedWith == ["sk-ant-oat01-new"])
+        #expect(runtime.needsReAuth == false)
+        #expect(runtime.snapshot?.fiveHourPercent == 10)
+    }
+
+    @Test("Both expiries past but the server still honours the refresh: fetch proceeds, no re-auth")
+    func pastRefreshExpiryButRefreshSucceeds() async {
+        let now = t0
+        var fetchedWith: [String] = []
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(-3600),
+            refreshTokenExpiresAt: now.addingTimeInterval(-60),
+            refresh: { old in
+                CachedCredentials(accessToken: "sk-ant-oat01-new", refreshToken: old.refreshToken,
+                                  expiresAt: now.addingTimeInterval(3600),
+                                  refreshTokenExpiresAt: now.addingTimeInterval(28 * 86_400))
+            },
+            fetch: { token in fetchedWith.append(token); return self.response(five: 10, seven: 20) })
+
+        await runtime.refresh()
+
+        #expect(fetchedWith == ["sk-ant-oat01-new"])
+        #expect(runtime.needsReAuth == false)
+    }
+
+    @Test("No refresh-token expiry (OpenAI-style), refresh fails, fetch 429s: no re-auth (unchanged)")
+    func nilRefreshExpiryKeepsOldBehavior() async {
+        let now = t0
+        var fetchCalls = 0
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(-3600),
+            refreshTokenExpiresAt: nil,
+            refresh: { _ in throw KeychainServiceError.noRefreshToken },
+            fetch: { _ in fetchCalls += 1; throw UsageAPIError.invalidResponse(429) })
+
+        await runtime.refresh()
+
+        #expect(fetchCalls == 1)
+        #expect(runtime.needsReAuth == false)
+    }
+
+    @Test("Access token still valid while the refresh token is past expiry: fetch still happens")
+    func liveAccessTokenStillFetches() async {
+        let now = t0
+        var fetchCalls = 0
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(3600),
+            refreshTokenExpiresAt: now.addingTimeInterval(-60),
+            refresh: { _ in throw KeychainServiceError.noRefreshToken },
+            fetch: { _ in fetchCalls += 1; return self.response(five: 10, seven: 20) })
+
+        await runtime.refresh()
+
+        #expect(fetchCalls == 1)
+        #expect(runtime.needsReAuth == false)
+        #expect(runtime.snapshot?.fiveHourPercent == 10)
+    }
+
+    @Test("Both expiries past but the refresh fails transiently (503): fetch still happens, no re-auth")
+    func transientRefreshFailureStillFetches() async {
+        let now = t0
+        var fetchCalls = 0
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(-3600),
+            refreshTokenExpiresAt: now.addingTimeInterval(-60),
+            refresh: { _ in throw KeychainServiceError.refreshFailed(status: 503, body: "") },
+            fetch: { _ in fetchCalls += 1; throw UsageAPIError.invalidResponse(429) })
+
+        await runtime.refresh()
+
+        #expect(fetchCalls == 1)
+        #expect(runtime.needsReAuth == false)
+    }
+
+    @Test("Both expiries past and the breaker is open (no refresh attempt): re-auth, no usage fetch")
+    func openBreakerDeadLoginSkipsFetch() async {
+        let now = t0
+        var tripped = RefreshCircuitBreaker()
+        for _ in 0..<3 { tripped.record(.rejected, now: now) }
+        var refreshCalls = 0
+        var fetchCalls = 0
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(-3600),
+            refreshTokenExpiresAt: now.addingTimeInterval(-60),
+            refresh: { old in refreshCalls += 1; return old },
+            fetch: { _ in fetchCalls += 1; throw UsageAPIError.invalidResponse(429) },
+            breaker: tripped)
+
+        await runtime.refresh()
+
+        #expect(refreshCalls == 0)
+        #expect(fetchCalls == 0)
+        #expect(runtime.needsReAuth == true)
+    }
+
+    @Test("Both expiries exactly at now and the refresh is rejected: counts as dead")
+    func expiryBoundaryCountsAsExpired() async {
+        let now = t0
+        var fetchCalls = 0
+        let runtime = makeExpiryRuntime(
+            expiresAt: now,
+            refreshTokenExpiresAt: now,
+            refresh: { _ in throw KeychainServiceError.refreshFailed(status: 400, body: "invalid_grant") },
+            fetch: { _ in fetchCalls += 1; throw UsageAPIError.invalidResponse(429) })
+
+        await runtime.refresh()
+
+        #expect(fetchCalls == 0)
+        #expect(runtime.needsReAuth == true)
+    }
 }
