@@ -21,10 +21,10 @@ struct AccountsViewModelLoginTests {
     /// Counts how many times this seam's real-I/O closures fire, so a test can prove
     /// `AccountsViewModel` actually routes through `deps` instead of a hardcoded call.
     private final class Calls: @unchecked Sendable {
-        var resolve = 0
-        var delete = 0
-        var fetchUsage = 0
-        var notifications: [UNNotificationRequest] = []
+        @Locked var resolve = 0
+        @Locked var delete = 0
+        @Locked var fetchUsage = 0
+        @Locked var notifications: [UNNotificationRequest] = []
     }
 
     private func ephemeralDefaults() -> UserDefaults {
@@ -213,32 +213,32 @@ struct AccountsViewModelBrowserLoginTests {
     private struct StubError: Error {}
 
     /// What the injected seam should do for one view model, plus a record of what it was
-    /// actually asked. `@unchecked Sendable` because the seam's closures are non-isolated
-    /// while each test drives them from one logical flow at a time.
+    /// actually asked. Every field is `@Locked`: the seam's closures are non-isolated and
+    /// `refreshAll` runs them in parallel, so `@unchecked Sendable` rests on those locks.
     private final class Script: @unchecked Sendable {
         /// The PKCE the fake `beginLogin` hands out, so a test can paste a matching state.
         let pkce = OAuthPKCE.generate()
         /// Start in paste mode even when the caller didn't ask for it — what a bind failure
         /// produces in production.
-        var beginPaste = false
-        var beginError: Error?
+        @Locked var beginPaste = false
+        @Locked var beginError: Error?
         /// What the loopback callback task yields: a code, or `nil` for a timeout.
-        var callbackCode: String?
-        var callbackDelay: Duration = .zero
+        @Locked var callbackCode: String?
+        @Locked var callbackDelay: Duration = .zero
         /// Hand a callback back for paste mode too — which the real `begin` never does. Only
         /// for proving the restart is bounded by the caller rather than by that contract.
-        var pasteYieldsCallback = false
+        @Locked var pasteYieldsCallback = false
         /// Scripted results, consumed front to back; the last entry repeats.
-        var exchangeResults: [Result<CachedCredentials, Error>] = []
-        var identityResults: [Result<AccountIdentity, Error>] = []
-        var usageResult: Result<UsageResponse, Error> = .failure(UsageAPIError.tokenExpired)
+        @Locked var exchangeResults: [Result<CachedCredentials, Error>] = []
+        @Locked var identityResults: [Result<AccountIdentity, Error>] = []
+        @Locked var usageResult: Result<UsageResponse, Error> = .failure(UsageAPIError.tokenExpired)
 
-        var beginCalls: [(accountID: UUID?, forcePaste: Bool, hint: String?)] = []
-        var exchangeCount = 0
-        var identityCount = 0
-        var openedCount = 0
-        var usageTokens: [String] = []
-        var notifications: [UNNotificationRequest] = []
+        @Locked var beginCalls: [(accountID: UUID?, forcePaste: Bool, hint: String?)] = []
+        @Locked var exchangeCount = 0
+        @Locked var identityCount = 0
+        @Locked var openedCount = 0
+        @Locked var usageTokens: [String] = []
+        @Locked var notifications: [UNNotificationRequest] = []
 
         func nextExchange() throws -> CachedCredentials {
             exchangeCount += 1

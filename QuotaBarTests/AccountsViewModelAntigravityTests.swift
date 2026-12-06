@@ -7,15 +7,15 @@ import UserNotifications
 struct AccountsViewModelAntigravityTests {
     /// Drives the injected `agy` runner and records what the view model asked of it.
     private final class Script: @unchecked Sendable {
-        var runCalls = 0
-        var runError: Error?
+        @Locked var runCalls = 0
+        @Locked var runError: Error?
         /// When set, the next run parks until `release` is resumed.
-        var holdNextRun = false
+        @Locked var holdNextRun = false
         /// Parks the run with this 1-based number instead (2 = the first refresh after the probe).
-        var holdRun: Int?
-        var release: CheckedContinuation<Void, Never>?
-        var anthropicBeginCalls = 0
-        var notifications: [UNNotificationRequest] = []
+        @Locked var holdRun: Int?
+        @Locked var release: CheckedContinuation<Void, Never>?
+        @Locked var anthropicBeginCalls = 0
+        @Locked var notifications: [UNNotificationRequest] = []
     }
 
     private nonisolated static let agyOutput = Data(#"""
