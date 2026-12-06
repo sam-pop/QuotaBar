@@ -33,7 +33,8 @@ struct AccountRowView: View {
                 if let limits = snapshot.modelLimits, !limits.isEmpty {
                     modelLimitsSection(limits)
                 }
-                if accountView.history.count >= 2 { sparkline }
+                // No label here to hang a toggle on; it follows the matrix's Trend toggle.
+                if viewModel.showTrend && accountView.history.count >= 2 { sparkline }
                 updatedLine(snapshot.fetchedAt)
             } else if case .error(let message) = accountView.state {
                 errorBanner(message)

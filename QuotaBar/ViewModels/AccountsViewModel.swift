@@ -25,6 +25,11 @@ final class AccountsViewModel: ObservableObject {
     @Published var menuBarDisplayMode: MenuBarDisplayMode {
         didSet { defaults.set(menuBarDisplayMode.rawValue, forKey: "menuBarDisplayMode") }
     }
+    /// Whether the popover draws the usage sparklines (the matrix's Trend row and the
+    /// single-account sparkline). Defaults to shown.
+    @Published var showTrend: Bool {
+        didSet { defaults.set(showTrend, forKey: "showTrend") }
+    }
 
     /// Where a browser login currently stands for one account. Keyed by account id for a
     /// re-auth login; the accountID==nil "add account" flow instead uses `addLoginState`.
@@ -143,6 +148,7 @@ final class AccountsViewModel: ObservableObject {
 
         let raw = defaults.string(forKey: "menuBarDisplayMode") ?? "auto"
         self.menuBarDisplayMode = MenuBarDisplayMode(rawValue: raw) ?? .auto
+        self.showTrend = defaults.object(forKey: "showTrend") as? Bool ?? true
 
         // One-time migration from the single-account layout.
         let migration = AccountMigration(

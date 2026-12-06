@@ -31,7 +31,9 @@ struct UsageMatrixView: View {
         // the instant a reset passes, matching the popover sections.
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let now = context.date
-            VStack(spacing: 0) {
+            // Leading so the collapsed Trend row (label only) sits under the label column;
+            // every other row spans the full grid width, so this moves nothing else.
+            VStack(alignment: .leading, spacing: 0) {
                 headerRow(now: now)
                 metricRow(title: "5-Hour", subtitle: "session", now: now) { snap in
                     snap.fiveHourEffectivePercent(now: now).map {
@@ -258,22 +260,53 @@ struct UsageMatrixView: View {
 
     // MARK: - Trend row
 
+    /// Collapsed, the row is just its label: the sparkline cells (and their dividers) go.
     private var trendRow: some View {
         row {
-            labelCell("Trend", "recent")
-            ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
-                columnDivider(index)
-                Group {
-                    if column.history.count >= 2 {
-                        SparklineView(dataPoints: column.history)
-                    } else {
-                        Text("—").font(.system(size: 15)).foregroundStyle(.quaternary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            trendLabel
+            if viewModel.showTrend { trendCells }
+        }
+    }
+
+    /// The Trend row's label doubles as its collapse toggle (persisted in
+    /// `AccountsViewModel.showTrend`).
+    private var trendLabel: some View {
+        let shown = viewModel.showTrend
+        return Button {
+            withAnimation { viewModel.showTrend.toggle() }
+        } label: {
+            HStack(alignment: .top, spacing: 3) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Trend").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("recent").font(.system(size: 9)).foregroundStyle(.tertiary)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 9)
-                .frame(width: Self.columnWidth, alignment: .leading)
+                Image(systemName: shown ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+                    .padding(.top, 3)
             }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(shown ? "Hide trend" : "Show trend")
+        .accessibilityLabel(shown ? "Hide trend" : "Show trend")
+        .padding(.leading, 4).padding(.trailing, 6).padding(.top, 11)
+        .frame(width: Self.labelWidth, alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var trendCells: some View {
+        ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
+            columnDivider(index)
+            Group {
+                if column.history.count >= 2 {
+                    SparklineView(dataPoints: column.history)
+                } else {
+                    Text("—").font(.system(size: 15)).foregroundStyle(.quaternary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 9)
+            .frame(width: Self.columnWidth, alignment: .leading)
         }
     }
 
