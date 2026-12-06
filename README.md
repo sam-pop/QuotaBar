@@ -106,7 +106,7 @@ The CLI's output carries no account email, so the account is labeled **Antigravi
 
 ![Menu bar — Bars mode](screenshots/menubar-bars.png)
 
-**Popover** — accounts side by side, one row per usage window so the same stat is easy to compare. Each column is faintly tinted by provider; the higher account in each row is flagged `PEAK`; an account whose login has expired gets a one-tap **Log in again** pill. Under each bar, **lasts** means you'll reach the reset at your current pace, and **⚠ projected 100% in …** means you won't. Click **Trend** to collapse the sparkline row (remembered across launches):
+**Popover** — accounts side by side, one row per usage window so the same stat is easy to compare. Each column is faintly tinted by provider; the higher account in each row is flagged `PEAK`; an account whose login has expired gets a one-tap **Log in again** pill. Under each bar, **lasts** means you'll reach the reset at your current pace, and **⚠ projected 100% in …** means you won't. Click **Trend** to collapse the sparkline row (remembered across launches). **Add account…** sits in the footer next to the menu-bar mode picker, or on the bottom line when the popover is narrow:
 
 <img src="screenshots/popover-four-accounts.png" width="780" alt="Multi-account popover with two Claude accounts, an OpenAI account and an Antigravity account, sample data">
 
