@@ -157,10 +157,20 @@ final class AccountRuntime {
         }
 
         // Proactive refresh when the token is near expiry, gated by the breaker so a dead
-        // refresh token doesn't hammer the endpoint. On failure, fall through to the fetch;
-        // the reactive 401/403 path is the safety net.
-        if creds.needsRefresh(), breaker.allowsAttempt(now: deps.now()) {
-            if let refreshed = await tryTokenRefresh(creds) { creds = refreshed }
+        // refresh token doesn't hammer the endpoint. `refreshTokenDead` is set only when the
+        // token endpoint rejected the refresh token, or the breaker (which trips on
+        // rejections alone) refused to try; it feeds the dead-login check below. Any other
+        // failure (offline, timeout, 429, 5xx) falls through to the fetch, where the
+        // reactive 401/403 path is the safety net.
+        var refreshTokenDead = false
+        if creds.needsRefresh(now: deps.now()) {
+            if breaker.allowsAttempt(now: deps.now()) {
+                let attempt = await tryTokenRefresh(creds)
+                if let refreshed = attempt.refreshed { creds = refreshed }
+                refreshTokenDead = attempt.failure == .rejected
+            } else {
+                refreshTokenDead = true
+            }
         }
 
         // Checked after the proactive-refresh attempt above (not before) — that attempt is
@@ -171,13 +181,15 @@ final class AccountRuntime {
         checkLoginExpiry(creds.refreshTokenExpiresAt)
 
         // Known-dead login: the access token AND the refresh token are both past expiry, and
-        // the refresh above (if the breaker allowed it) didn't replace them. Don't fetch —
+        // the refresh above was rejected or refused by the breaker. Don't fetch —
         // observed: Anthropic's usage endpoint answered an expired token with 429
         // rate_limit_error (2026-12-06), not 401, so the reactive path below never saw an
         // auth error and the account sat "Stale" instead of asking for a login.
-        // A nil `refreshTokenExpiresAt` (OpenAI never sets one) keeps the old behavior.
+        // A nil `expiresAt` or a nil `refreshTokenExpiresAt` (OpenAI never sets the latter;
+        // legacy payloads may lack either) skips this check and keeps the old behavior.
         let now = deps.now()
-        if let accessExpiry = creds.expiresAt, accessExpiry <= now,
+        if refreshTokenDead,
+           let accessExpiry = creds.expiresAt, accessExpiry <= now,
            let refreshExpiry = creds.refreshTokenExpiresAt, refreshExpiry <= now {
             throw UsageAPIError.tokenExpired
         }
@@ -190,7 +202,7 @@ final class AccountRuntime {
             do {
                 return UsageSnapshot(from: try await deps.fetchUsage(creds.accessToken))
             } catch let error as UsageAPIError where error.isAuthError {
-                if breaker.allowsAttempt(now: deps.now()), let refreshed = await tryTokenRefresh(creds) {
+                if breaker.allowsAttempt(now: deps.now()), let refreshed = await tryTokenRefresh(creds).refreshed {
                     return UsageSnapshot(from: try await deps.fetchUsage(refreshed.accessToken))
                 }
                 throw UsageAPIError.tokenExpired
@@ -205,8 +217,10 @@ final class AccountRuntime {
     }
 
     /// Attempts an OAuth token refresh, updating the breaker and the stored credentials.
-    /// Returns the new credentials on success, `nil` on failure.
-    private func tryTokenRefresh(_ creds: CachedCredentials) async -> CachedCredentials? {
+    /// Returns the new credentials on success, or the classified failure.
+    private func tryTokenRefresh(
+        _ creds: CachedCredentials
+    ) async -> (refreshed: CachedCredentials?, failure: OAuthRefreshOutcome?) {
         do {
             var refreshed = try await deps.refreshToken(creds)
             // A refresh response that omits refresh_token_expires_in must not be read as
@@ -219,10 +233,11 @@ final class AccountRuntime {
             refreshTokenExpiresAt = refreshed.refreshTokenExpiresAt
             breaker.recordSuccess()
             try? credentials.update(id: id, credentials: refreshed)
-            return refreshed
+            return (refreshed, nil)
         } catch {
-            breaker.record(OAuthRefreshOutcome.classify(error), now: deps.now())
-            return nil
+            let outcome = OAuthRefreshOutcome.classify(error)
+            breaker.record(outcome, now: deps.now())
+            return (nil, outcome)
         }
     }
 
