@@ -50,10 +50,9 @@ struct AntigravityCLI: Sendable {
                 drained.notify(queue: .global()) {
                     let (out, err) = output.get()
                     guard status == 0 else {
-                        var detail = AntigravityCLIError.firstLine(String(decoding: err, as: UTF8.self))
-                        if detail.isEmpty { detail = AntigravityCLIError.firstLine(String(decoding: out, as: UTF8.self)) }
-                        if detail.isEmpty { detail = "exit status \(status)" }
-                        once.resume(.failure(AntigravityCLIError.failed(detail)))
+                        once.resume(.failure(AntigravityCLIError.exited(
+                            status, stderr: String(decoding: err, as: UTF8.self),
+                            stdout: String(decoding: out, as: UTF8.self))))
                         return
                     }
                     once.resume(.success(out))

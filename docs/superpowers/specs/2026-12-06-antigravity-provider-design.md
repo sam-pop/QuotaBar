@@ -26,7 +26,11 @@ Show Google Antigravity's quota in QuotaBar next to the Claude and OpenAI accoun
 ```
 
 - An untouched bucket reports `remaining_fraction: 1` and the epoch as `reset_time`.
-- Not observed: the signed-out output, a Starter (weekly-only) account, an exhausted bucket. The
+- Signed out (observed later the same day): `agy usage --json` exits 1 in ~1.4 s with empty
+  stdout and stderr exactly
+  `Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.` —
+  no browser, no prompt.
+- Not observed: a Starter (weekly-only) account, an exhausted bucket. The
   third-party CodexBar notes say Starter accounts can carry weekly buckets only.
 
 ## 3. Rejected approaches
@@ -66,7 +70,11 @@ Show Google Antigravity's quota in QuotaBar next to the Claude and OpenAI accoun
      throw `.timedOut`. stdin = `/dev/null`. cwd = temporary directory.
    - Errors (`AntigravityCLIError: LocalizedError, Equatable`):
      `.notInstalled` → "Antigravity CLI (agy) not found — install it with `brew install --cask antigravity-cli`";
-     `.failed(String)` → "agy usage failed: <first line of stderr or response, ≤ 120 chars>. Run `agy` in Terminal to sign in.";
+     `.notSignedIn` (non-zero exit whose stderr contains "sign in", case-insensitive) →
+     "Antigravity CLI isn't signed in — run agy in Terminal to sign in.";
+     `.failed(String)` (any other non-zero exit, a spawn failure, or a non-`SUCCESS` status) →
+     "agy usage failed: <first line, ≤ 120 chars, of: stderr (else stdout, else the exit
+     status) minus a leading `Error: `; the spawn error; or the JSON `response`>";
      `.timedOut` → "agy usage timed out";
      `.unexpectedOutput` → "Couldn't read agy usage output".
    - Never logs stdout/stderr.

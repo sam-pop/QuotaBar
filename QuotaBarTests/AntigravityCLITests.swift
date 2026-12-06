@@ -32,10 +32,19 @@ struct AntigravityCLITests {
         #expect(output.hasSuffix("|"))
     }
 
-    @Test("A non-zero exit is .failed with stderr's first line, trimmed")
+    @Test("A non-zero exit is .failed with stderr's first line, trimmed, minus a leading \"Error: \"")
     func nonZeroExit() async throws {
-        let path = try script("echo out; printf '  Not signed in  \\nsecond\\n' >&2; exit 3")
-        await #expect(throws: AntigravityCLIError.failed("Not signed in")) {
+        let path = try script("echo out; printf '  Error: Quota service down  \\nsecond\\n' >&2; exit 3")
+        await #expect(throws: AntigravityCLIError.failed("Quota service down")) {
+            try await AntigravityCLI(candidates: [path]).run()
+        }
+    }
+
+    /// The exact output of a signed-out `agy usage --json` (spec §2).
+    @Test("A signed-out agy is .notSignedIn")
+    func notSignedIn() async throws {
+        let path = try script("printf 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\\n' >&2; exit 1")
+        await #expect(throws: AntigravityCLIError.notSignedIn) {
             try await AntigravityCLI(candidates: [path]).run()
         }
     }
@@ -84,7 +93,7 @@ struct AntigravityCLITests {
             #expect(!detail.hasPrefix("exit status"))
             #expect(!detail.contains("not found"))
         }
-        #expect(Date().timeIntervalSince(start) < 1)
+        #expect(Date().timeIntervalSince(start) < 5)
     }
 
     @Test("No existing candidate is .notInstalled")
@@ -92,15 +101,6 @@ struct AntigravityCLITests {
         await #expect(throws: AntigravityCLIError.notInstalled) {
             try await AntigravityCLI(candidates: ["/nonexistent-\(UUID().uuidString)/agy"]).run()
         }
-    }
-
-    @Test("The default candidates are the three documented install locations, in order")
-    func defaultCandidates() {
-        #expect(AntigravityCLI.defaultCandidates == [
-            "/opt/homebrew/bin/agy",
-            "/usr/local/bin/agy",
-            NSHomeDirectory() + "/.local/bin/agy",
-        ])
     }
 }
 

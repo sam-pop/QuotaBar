@@ -146,8 +146,9 @@ struct AntigravityUsageDecodeTests {
     func messages() {
         #expect(AntigravityCLIError.notInstalled.errorDescription
                 == "Antigravity CLI (agy) not found — install it with brew install --cask antigravity-cli")
-        #expect(AntigravityCLIError.failed("Not signed in").errorDescription
-                == "agy usage failed: Not signed in. Run agy in Terminal to sign in.")
+        #expect(AntigravityCLIError.failed("boom").errorDescription == "agy usage failed: boom")
+        #expect(AntigravityCLIError.notSignedIn.errorDescription
+                == "Antigravity CLI isn't signed in — run agy in Terminal to sign in.")
         #expect(AntigravityCLIError.timedOut.errorDescription == "agy usage timed out")
         #expect(AntigravityCLIError.unexpectedOutput.errorDescription == "Couldn't read agy usage output")
     }

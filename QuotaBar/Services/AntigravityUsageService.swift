@@ -4,6 +4,8 @@ import Foundation
 /// is fixed by a QuotaBar sign-in, so none may surface a "Log in again" pill.
 enum AntigravityCLIError: LocalizedError, Equatable {
     case notInstalled
+    /// `agy` exited non-zero asking for a sign-in (spec §2).
+    case notSignedIn
     /// The first line of the CLI's error text (≤ 120 characters).
     case failed(String)
     case timedOut
@@ -13,13 +15,27 @@ enum AntigravityCLIError: LocalizedError, Equatable {
         switch self {
         case .notInstalled:
             return "Antigravity CLI (agy) not found — install it with brew install --cask antigravity-cli"
+        case .notSignedIn:
+            return "Antigravity CLI isn't signed in — run agy in Terminal to sign in."
         case .failed(let detail):
-            return "agy usage failed: \(detail). Run agy in Terminal to sign in."
+            return "agy usage failed: \(detail)"
         case .timedOut:
             return "agy usage timed out"
         case .unexpectedOutput:
             return "Couldn't read agy usage output"
         }
+    }
+
+    /// The error for a non-zero exit: `.notSignedIn` when stderr asks for a sign-in, else
+    /// `.failed` with stderr's first line (stdout's, then the status, when that is empty),
+    /// minus the CLI's leading "Error: ".
+    static func exited(_ status: Int32, stderr: String, stdout: String) -> AntigravityCLIError {
+        if stderr.range(of: "sign in", options: .caseInsensitive) != nil { return .notSignedIn }
+        var detail = firstLine(stderr)
+        if detail.isEmpty { detail = firstLine(stdout) }
+        if detail.isEmpty { detail = "exit status \(status)" }
+        if detail.hasPrefix("Error: ") { detail = String(detail.dropFirst("Error: ".count)) }
+        return .failed(detail)
     }
 
     /// The first line of `text`, trimmed and capped at 120 characters.
