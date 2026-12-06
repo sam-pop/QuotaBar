@@ -25,8 +25,7 @@ final class AccountsViewModel: ObservableObject {
     @Published var menuBarDisplayMode: MenuBarDisplayMode {
         didSet { defaults.set(menuBarDisplayMode.rawValue, forKey: "menuBarDisplayMode") }
     }
-    /// Whether the popover draws the usage sparklines (the matrix's Trend row and the
-    /// single-account sparkline). Defaults to shown.
+    /// Whether the matrix's Trend row is expanded. Defaults to shown.
     @Published var showTrend: Bool {
         didSet { defaults.set(showTrend, forKey: "showTrend") }
     }
