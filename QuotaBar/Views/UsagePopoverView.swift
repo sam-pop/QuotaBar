@@ -119,6 +119,10 @@ struct UsagePopoverView: View {
                         Task { await viewModel.beginAddAccountLogin(provider: .openai) }
                     } label: { Label { Text("OpenAI / Codex") } icon: { providerMark(.openAIMark) } }
                         .help("Opens auth.openai.com in your browser to sign in with your ChatGPT account")
+                    Button {
+                        Task { await viewModel.addCLIAccount(provider: .antigravity) }
+                    } label: { Label { Text("Antigravity") } icon: { providerMark(.antigravityMark) } }
+                        .help("Reads quota from the Antigravity CLI (agy) — no sign-in here")
                 } label: {
                     Label("Add account…", systemImage: "plus.circle")
                         .font(.system(size: 12, weight: .medium))
@@ -133,7 +137,7 @@ struct UsagePopoverView: View {
                 Text(error).font(.caption2).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).lineLimit(3)
             } else {
-                Text("One account at a time — sign in with the browser.")
+                Text("One account at a time.")
                     .font(.caption2).foregroundStyle(.tertiary)
             }
         }

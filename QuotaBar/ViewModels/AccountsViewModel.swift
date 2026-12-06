@@ -250,7 +250,10 @@ final class AccountsViewModel: ObservableObject {
         guard let runtime = runtimes[id] else { return }
         snapshots[id] = runtime.snapshot
         runtimeStates[id] = runtime.state
-        needsReAuth[id] = runtime.needsReAuth
+        // A CLI-backed account has no login here to redo, so a lost placeholder credential
+        // must not raise the "Log in" pill — that login could only fail.
+        let provider = accounts.first(where: { $0.id == id })?.provider
+        needsReAuth[id] = runtime.needsReAuth && provider != .antigravity
         refreshTokenExpiresAt[id] = runtime.refreshTokenExpiresAt
 
         // A migrated account starts with no identity (migration is offline). Backfill it
@@ -295,7 +298,8 @@ final class AccountsViewModel: ObservableObject {
     /// state on top of the one that replaced it.
     private var loginEpoch = 0
     /// True between the adapter's `beginLogin` being called and `pendingLogin` being assigned — the
-    /// window in which `pendingLogin` alone would let a second login start.
+    /// window in which `pendingLogin` alone would let a second login start — and for the whole of
+    /// an `addCLIAccount` run, which has no `pendingLogin` at all.
     private var isStartingLogin = false
 
     /// Starts a browser OAuth login: `accountID` re-authenticates that account, `nil` adds a
@@ -327,6 +331,33 @@ final class AccountsViewModel: ObservableObject {
     func beginAddAccountLogin(provider: Provider) async {
         if pendingLogin == nil, !isStartingLogin { addLoginProvider = provider }
         await beginLogin(nil)
+    }
+
+    /// Adds an account whose provider reads usage from a local CLI with its own sign-in
+    /// (Antigravity's `agy`), so there is no browser login: one probe of identity and usage,
+    /// then the same store-and-attach path a login takes, with an empty placeholder
+    /// credential so the account's runtime works unchanged.
+    ///
+    /// Shares the one-login gate: refused while a login runs, and holds `isStartingLogin`
+    /// for the probe so a second click (or a browser login) can't start alongside it.
+    func addCLIAccount(provider: Provider) async {
+        guard pendingLogin == nil, !isStartingLogin else { return }
+        isStartingLogin = true
+        defer { isStartingLogin = false }
+        addAccountError = nil
+        let adapter = deps.adapters.adapter(for: provider)
+        let identity: AccountIdentity
+        do {
+            identity = try await adapter.fetchIdentity("")
+            _ = try await adapter.fetchUsage("")
+        } catch {
+            addAccountError = error.localizedDescription
+            clearBusyNotices(except: nil)
+            return
+        }
+        let placeholder = CachedCredentials(accessToken: "", refreshToken: nil, expiresAt: nil,
+                                            provider: provider)
+        await completeAddAccount(placeholder, identity: identity, provider: provider)
     }
 
     /// Whether the flow's provider can finish a login by paste — the live login's provider
@@ -766,8 +797,11 @@ final class AccountsViewModel: ObservableObject {
     /// way the user learns a login landed. `owner` is the flow it was started from, which
     /// differs from `accountID` when the login turned out to belong to another account.
     private func notifyLoginSucceeded(accountID: UUID, owner: UUID?) {
-        let label = accounts.first(where: { $0.id == accountID })?.label ?? "Account"
-        postLoginNotification(owner: owner, title: "\(label): logged in",
+        let account = accounts.first(where: { $0.id == accountID })
+        let label = account?.label ?? "Account"
+        // Antigravity is added without a login here; "logged in" would be false.
+        let outcome = account?.provider == .antigravity ? "added" : "logged in"
+        postLoginNotification(owner: owner, title: "\(label): \(outcome)",
                               body: "Usage tracking is active for this account.")
     }
 
