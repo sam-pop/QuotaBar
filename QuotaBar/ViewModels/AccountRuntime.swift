@@ -68,6 +68,14 @@ final class AccountRuntime {
     /// never read from the keychain on its own, so the coordinator can mirror it into a
     /// `@Published` property without per-render I/O.
     private(set) var refreshTokenExpiresAt: Date?
+    /// Set while the last fetch failed with a 429: periodic refreshes before this instant
+    /// are skipped without a network call. Cleared by a fetch that ends any other way and by
+    /// `credentialsReplaced()`.
+    private(set) var rateLimitedUntil: Date?
+    /// 429s in a row since the last successful fetch, counting only those that arrive with no
+    /// window active — a forced refresh's 429 inside a window keeps the current step. Drives
+    /// the doubling backoff.
+    private var consecutiveRateLimits = 0
 
     private let credentials: AccountCredentialManager
     private let persistence: AccountPersistence
@@ -107,7 +115,9 @@ final class AccountRuntime {
         if let snapshot { self.state = .loaded(snapshot) }
     }
 
-    func refresh() async {
+    /// `force` is a user-initiated refresh: it fetches even inside a rate-limit window.
+    func refresh(force: Bool = false) async {
+        if !force, let until = rateLimitedUntil, deps.now() < until { return }
         let startEpoch = epoch
         if snapshot == nil { state = .loading }
         do {
@@ -116,6 +126,8 @@ final class AccountRuntime {
             snapshot = snap
             state = .loaded(snap)
             needsReAuth = false
+            rateLimitedUntil = nil
+            consecutiveRateLimits = 0
             persistence.saveSnapshot(snap)
             recordHistory(snap)
             checkThresholds(snap)
@@ -123,9 +135,19 @@ final class AccountRuntime {
             guard startEpoch == epoch else { return }
             state = .error(error.localizedDescription)
             needsReAuth = error.needsReLogin
+            if case .rateLimited(let retryAfter) = error {
+                let now = deps.now()
+                if rateLimitedUntil.map({ now >= $0 }) ?? true { consecutiveRateLimits += 1 }
+                let until = now.addingTimeInterval(
+                    max(retryAfter ?? 0, Self.rateLimitBackoff(consecutive: consecutiveRateLimits)))
+                rateLimitedUntil = max(rateLimitedUntil ?? until, until)
+            } else {
+                rateLimitedUntil = nil
+            }
         } catch {
             guard startEpoch == epoch else { return }
             state = .error(error.localizedDescription)
+            rateLimitedUntil = nil
         }
         onChange()
     }
@@ -146,7 +168,14 @@ final class AccountRuntime {
         epoch += 1
         breaker.reset()
         needsReAuth = false
+        rateLimitedUntil = nil
+        consecutiveRateLimits = 0
         await refresh()
+    }
+
+    /// 120 s after the first 429, doubling per consecutive 429, capped at 15 minutes.
+    private static func rateLimitBackoff(consecutive: Int) -> TimeInterval {
+        min(120 * pow(2, Double(max(0, consecutive - 1))), 900)
     }
 
     // MARK: - Fetch with retry + OAuth refresh
@@ -157,10 +186,20 @@ final class AccountRuntime {
         }
 
         // Proactive refresh when the token is near expiry, gated by the breaker so a dead
-        // refresh token doesn't hammer the endpoint. On failure, fall through to the fetch;
-        // the reactive 401/403 path is the safety net.
-        if creds.needsRefresh(), breaker.allowsAttempt(now: deps.now()) {
-            if let refreshed = await tryTokenRefresh(creds) { creds = refreshed }
+        // refresh token doesn't hammer the endpoint. `refreshTokenDead` is set only when the
+        // token endpoint rejected the refresh token, or the breaker (which trips on
+        // rejections alone) refused to try; it feeds the dead-login check below. Any other
+        // failure (offline, timeout, 429, 5xx) falls through to the fetch, where the
+        // reactive 401/403 path is the safety net.
+        var refreshTokenDead = false
+        if creds.needsRefresh(now: deps.now()) {
+            if breaker.allowsAttempt(now: deps.now()) {
+                let attempt = await tryTokenRefresh(creds)
+                if let refreshed = attempt.refreshed { creds = refreshed }
+                refreshTokenDead = attempt.failure == .rejected
+            } else {
+                refreshTokenDead = true
+            }
         }
 
         // Checked after the proactive-refresh attempt above (not before) — that attempt is
@@ -170,6 +209,19 @@ final class AccountRuntime {
         refreshTokenExpiresAt = creds.refreshTokenExpiresAt
         checkLoginExpiry(creds.refreshTokenExpiresAt)
 
+        // Known-dead login: the access token is past expiry and the refresh above was rejected
+        // or refused by the breaker, whatever `refreshTokenExpiresAt` says (OpenAI never sets
+        // it; a stored future date doesn't outrank the token endpoint's rejection). Don't
+        // fetch — observed: Anthropic's usage endpoint answered an expired token with 429
+        // rate_limit_error (2026-12-06), not 401, so the reactive path below never saw an
+        // auth error and the account sat "Stale" instead of asking for a login.
+        // A transient refresh failure leaves `refreshTokenDead` false and still fetches; a
+        // nil `expiresAt` (legacy payloads) skips this check.
+        let now = deps.now()
+        if refreshTokenDead, let accessExpiry = creds.expiresAt, accessExpiry <= now {
+            throw UsageAPIError.tokenExpired
+        }
+
         let policy = RetryPolicy()
         var rng = SystemRandomNumberGenerator()
         var lastError: UsageAPIError?
@@ -178,7 +230,7 @@ final class AccountRuntime {
             do {
                 return UsageSnapshot(from: try await deps.fetchUsage(creds.accessToken))
             } catch let error as UsageAPIError where error.isAuthError {
-                if breaker.allowsAttempt(now: deps.now()), let refreshed = await tryTokenRefresh(creds) {
+                if breaker.allowsAttempt(now: deps.now()), let refreshed = await tryTokenRefresh(creds).refreshed {
                     return UsageSnapshot(from: try await deps.fetchUsage(refreshed.accessToken))
                 }
                 throw UsageAPIError.tokenExpired
@@ -193,8 +245,10 @@ final class AccountRuntime {
     }
 
     /// Attempts an OAuth token refresh, updating the breaker and the stored credentials.
-    /// Returns the new credentials on success, `nil` on failure.
-    private func tryTokenRefresh(_ creds: CachedCredentials) async -> CachedCredentials? {
+    /// Returns the new credentials on success, or the classified failure.
+    private func tryTokenRefresh(
+        _ creds: CachedCredentials
+    ) async -> (refreshed: CachedCredentials?, failure: OAuthRefreshOutcome?) {
         do {
             var refreshed = try await deps.refreshToken(creds)
             // A refresh response that omits refresh_token_expires_in must not be read as
@@ -207,10 +261,11 @@ final class AccountRuntime {
             refreshTokenExpiresAt = refreshed.refreshTokenExpiresAt
             breaker.recordSuccess()
             try? credentials.update(id: id, credentials: refreshed)
-            return refreshed
+            return (refreshed, nil)
         } catch {
-            breaker.record(OAuthRefreshOutcome.classify(error), now: deps.now())
-            return nil
+            let outcome = OAuthRefreshOutcome.classify(error)
+            breaker.record(outcome, now: deps.now())
+            return (nil, outcome)
         }
     }
 

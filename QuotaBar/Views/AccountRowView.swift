@@ -31,10 +31,17 @@ struct AccountRowView: View {
             if let snapshot = accountView.snapshot {
                 usageSections(snapshot)
                 if let limits = snapshot.modelLimits, !limits.isEmpty {
-                    modelLimitsSection(limits)
+                    modelLimitsSection(limits, fetchedAt: snapshot.fetchedAt)
                 }
+                // Ignores `showTrend`: the toggle lives only in the matrix, so hiding it here would leave no way back.
                 if accountView.history.count >= 2 { sparkline }
                 updatedLine(snapshot.fetchedAt)
+                if let message = accountView.inlineErrorMessage { errorBanner(message) }
+            } else if let until = accountView.rateLimitedUntil {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    errorBanner(UsageFormatting.rateLimitedText(until: until, now: context.date))
+                        .help(rateLimitedHelp(now: context.date))
+                }
             } else if case .error(let message) = accountView.state {
                 errorBanner(message)
             } else {
@@ -128,24 +135,32 @@ struct AccountRowView: View {
         switch viewModel.loginProvider(for: account.id) {
         case .anthropic: return "Opens claude.ai in your browser to sign in"
         case .openai: return "Opens auth.openai.com in your browser to sign in"
+        case .antigravity: return "Antigravity uses the agy CLI's own sign-in — run agy in Terminal"
         }
     }
 
     // MARK: - Usage
 
     private func usageSections(_ snapshot: UsageSnapshot) -> some View {
-        VStack(spacing: 10) {
+        // Same gate as `LoginPill` above: while it shows, the forecast is hidden.
+        let loginNeeded = viewModel.loginAffordance(for: account.id) != .none
+        return VStack(spacing: 10) {
             if let fiveHourPercent = snapshot.fiveHourPercent {
                 UsageSectionView(title: "5-Hour Window", percent: fiveHourPercent,
-                                 resetsAt: snapshot.fiveHourResetsAt)
+                                 resetsAt: snapshot.fiveHourResetsAt,
+                                 window: UsageForecast.fiveHourWindow,
+                                 fetchedAt: snapshot.fetchedAt, loginNeeded: loginNeeded)
             }
             UsageSectionView(title: "7-Day Window", percent: snapshot.sevenDayPercent,
-                             resetsAt: snapshot.sevenDayResetsAt)
+                             resetsAt: snapshot.sevenDayResetsAt,
+                             window: UsageForecast.sevenDayWindow,
+                             fetchedAt: snapshot.fetchedAt, loginNeeded: loginNeeded)
         }
     }
 
-    private func modelLimitsSection(_ limits: [ModelLimit]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func modelLimitsSection(_ limits: [ModelLimit], fetchedAt: Date) -> some View {
+        let dim = UsageSnapshot.isStale(fetchedAt: fetchedAt, now: Date()) ? 0.55 : 1
+        return VStack(alignment: .leading, spacing: 8) {
             Text("Per-model (weekly)")
                 .font(.caption).fontWeight(.medium).foregroundStyle(.secondary)
             ForEach(limits) { limit in
@@ -163,8 +178,9 @@ struct AccountRowView: View {
                             .font(.system(.title3, design: .rounded, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(color)
+                            .opacity(dim)
                     }
-                    ProgressBarView(percent: shown, color: color)
+                    ProgressBarView(percent: shown, color: color).opacity(dim)
                     if let resetsAt = limit.resetsAt {
                         Text("Resets in \(UsageFormatting.resetCountdown(until: resetsAt))")
                             .font(.caption2).foregroundStyle(.tertiary)
@@ -182,11 +198,23 @@ struct AccountRowView: View {
     }
 
     private func updatedLine(_ fetchedAt: Date) -> some View {
-        TimelineView(.periodic(from: .now, by: 30)) { _ in
-            Text("Updated \(UsageFormatting.lastUpdatedText(since: fetchedAt))")
-                .font(.caption2).foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            if let until = accountView.rateLimitedUntil {
+                Text(UsageFormatting.rateLimitedText(until: until, now: context.date))
+                    .font(.caption2).foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .help(rateLimitedHelp(now: context.date))
+            } else {
+                Text("Updated \(UsageFormatting.lastUpdatedText(since: fetchedAt))")
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
+    }
+
+    private func rateLimitedHelp(now: Date) -> String {
+        UsageFormatting.rateLimitedHelp(provider: account.provider.displayName,
+                                        fetchedAt: accountView.snapshot?.fetchedAt, now: now)
     }
 
     /// The refresh error only. Anything to do with logging back in is `LoginPill`'s, hoisted

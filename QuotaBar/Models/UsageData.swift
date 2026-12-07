@@ -87,6 +87,11 @@ struct UsageSnapshot: Codable {
         return now >= resetsAt ? 0 : percent
     }
 
+    /// Over 5 minutes since the fetch: the popover's "Stale" pill, and the forecast is hidden.
+    static func isStale(fetchedAt: Date, now: Date) -> Bool {
+        now.timeIntervalSince(fetchedAt) > 300
+    }
+
     func fiveHourEffectivePercent(now: Date = Date()) -> Int? {
         fiveHourPercent.map { Self.effectivePercent($0, resetsAt: fiveHourResetsAt, now: now) }
     }

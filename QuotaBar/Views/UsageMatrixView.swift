@@ -19,6 +19,8 @@ struct UsageMatrixView: View {
     private struct CellData {
         let percent: Int
         let resetsAt: Date?
+        let window: TimeInterval
+        let fetchedAt: Date
     }
 
     /// Same rule as the menu bar: name the provider only when there is more than one.
@@ -31,21 +33,26 @@ struct UsageMatrixView: View {
         // the instant a reset passes, matching the popover sections.
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let now = context.date
-            VStack(spacing: 0) {
+            // Leading so the collapsed Trend row (label only) sits under the label column;
+            // every other row spans the full grid width, so this moves nothing else.
+            VStack(alignment: .leading, spacing: 0) {
                 headerRow(now: now)
                 metricRow(title: "5-Hour", subtitle: "session", now: now) { snap in
                     snap.fiveHourEffectivePercent(now: now).map {
-                        CellData(percent: $0, resetsAt: snap.fiveHourResetsAt)
+                        CellData(percent: $0, resetsAt: snap.fiveHourResetsAt,
+                                 window: UsageForecast.fiveHourWindow, fetchedAt: snap.fetchedAt)
                     }
                 }
                 // Per-model limits are weekly windows, so they live inside this row's cells
                 // rather than in rows of their own.
                 metricRow(title: "7-Day", subtitle: "weekly", now: now, perModel: true) { snap in
                     CellData(percent: snap.sevenDayEffectivePercent(now: now),
-                             resetsAt: snap.sevenDayResetsAt)
+                             resetsAt: snap.sevenDayResetsAt,
+                             window: UsageForecast.sevenDayWindow, fetchedAt: snap.fetchedAt)
                 }
                 trendRow
             }
+            .background(alignment: .topLeading) { providerTints }
         }
     }
 
@@ -94,9 +101,9 @@ struct UsageMatrixView: View {
             if mixedProviders {
                 HStack(spacing: 3) {
                     // The same asset the menu bar draws, via `ProviderShape` so no asset name
-                    // is spelled out here. Claude's mark in its brand orange; OpenAI's brand
-                    // mark is black/white, so it takes the label's tertiary style. Never the
-                    // severity color.
+                    // is spelled out here. Claude's mark in its brand orange; every other
+                    // provider's mark (OpenAI, Antigravity) is drawn as a template in the
+                    // label's tertiary style. Never the severity color.
                     if let mark = ProviderShape.mark(for: account.provider, mixed: true).image {
                         Image(nsImage: mark)
                             .renderingMode(.template)
@@ -112,6 +119,10 @@ struct UsageMatrixView: View {
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
             }
             freshness(column, now: now)
+            if let message = column.inlineErrorMessage {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9)).foregroundStyle(.orange).lineLimit(3)
+            }
             // A separate line, not a replacement for the one above: staleness and the
             // per-account refresh button it carries stay visible for the entire 7-day
             // warning window, same as `AccountRowView`'s layout.
@@ -128,8 +139,19 @@ struct UsageMatrixView: View {
         // how stale the numbers are matters less than the fact that they've stopped updating.
         if viewModel.loginAffordance(for: column.account.id) != .none {
             LoginPill(viewModel: viewModel, accountID: column.account.id, layout: .compact)
+        } else if let until = column.rateLimitedUntil {
+            // Replaces both "Stale · …" and "Couldn't load": the cause, and when it clears.
+            Button {
+                Task { await viewModel.refresh(column.account.id) }
+            } label: {
+                pill(text: UsageFormatting.rateLimitedText(until: until, now: now),
+                     systemImage: "arrow.clockwise", tint: .orange)
+            }
+            .buttonStyle(.plain)
+            .help(UsageFormatting.rateLimitedHelp(provider: column.account.provider.displayName,
+                                                  fetchedAt: column.snapshot?.fetchedAt, now: now))
         } else if let snapshot = column.snapshot {
-            let stale = now.timeIntervalSince(snapshot.fetchedAt) > 300
+            let stale = UsageSnapshot.isStale(fetchedAt: snapshot.fetchedAt, now: now)
             let ago = UsageFormatting.lastUpdatedText(since: snapshot.fetchedAt, now: now)
             if stale {
                 Button {
@@ -137,14 +159,15 @@ struct UsageMatrixView: View {
                 } label: {
                     pill(text: "Stale · \(ago)", systemImage: "arrow.clockwise", tint: .orange)
                 }
-                .buttonStyle(.plain).help("Refresh this account now")
+                .buttonStyle(.plain)
+                .help(column.errorMessage.map { "\($0)\nClick to refresh now." } ?? "Refresh this account now")
             } else {
                 Label("Updated \(ago)", systemImage: "circle.fill")
                     .font(.system(size: 9)).foregroundStyle(.secondary)
                     .labelStyle(DotLabelStyle())
             }
-        } else if case .error = column.state {
-            Text("Couldn't load").font(.system(size: 9)).foregroundStyle(.orange)
+        } else if let message = column.errorMessage {
+            Text("Couldn't load").font(.system(size: 9)).foregroundStyle(.orange).help(message)
         } else {
             Text("Loading…").font(.system(size: 9)).foregroundStyle(.tertiary)
         }
@@ -172,6 +195,7 @@ struct UsageMatrixView: View {
         switch viewModel.loginProvider(for: accountID) {
         case .anthropic: return "Opens claude.ai in your browser to sign in"
         case .openai: return "Opens auth.openai.com in your browser to sign in"
+        case .antigravity: return "Antigravity uses the agy CLI's own sign-in — run agy in Terminal"
         }
     }
 
@@ -188,6 +212,7 @@ struct UsageMatrixView: View {
             ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
                 columnDivider(index)
                 metricCell(data[index], leader: flags[index], now: now,
+                           loginNeeded: viewModel.loginAffordance(for: column.account.id) != .none,
                            models: perModel ? (column.snapshot?.modelLimits ?? []) : [])
             }
         }
@@ -195,30 +220,30 @@ struct UsageMatrixView: View {
     }
 
     @ViewBuilder
-    private func metricCell(_ data: CellData?, leader: Bool, now: Date, models: [ModelLimit]) -> some View {
+    private func metricCell(_ data: CellData?, leader: Bool, now: Date, loginNeeded: Bool,
+                            models: [ModelLimit]) -> some View {
         Group {
             if let data {
                 let color: Color = UsageColor.level(data.percent)
+                let dim = UsageSnapshot.isStale(fetchedAt: data.fetchedAt, now: now) ? 0.55 : 1
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text("\(data.percent)%")
                             .font(.system(size: 18, weight: .bold, design: .rounded))
-                            .monospacedDigit().foregroundStyle(color)
+                            .monospacedDigit().foregroundStyle(color).opacity(dim)
                         Spacer(minLength: 2)
                         if leader {
                             Text("PEAK").font(.system(size: 8, weight: .heavy))
                                 .tracking(0.5).foregroundStyle(.orange)
                         }
                     }
-                    ProgressBarView(percent: data.percent, color: color)
-                    Text("resets \(UsageFormatting.resetCountdown(until: data.resetsAt))")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary).lineLimit(1)
+                    ProgressBarView(percent: data.percent, color: color).opacity(dim)
+                    resetsLine(data, now: now, loginNeeded: loginNeeded)
                     // Per-model lines, in the order the snapshot lists them. Secondary weight
                     // throughout: these are a breakdown of the row above, and PEAK stays on the
                     // shared rows. A column without model limits renders nothing at all.
                     ForEach(models) { limit in
-                        modelLine(limit, now: now)
+                        modelLine(limit, now: now, dim: dim)
                     }
                 }
             } else {
@@ -235,9 +260,36 @@ struct UsageMatrixView: View {
         }
     }
 
+    /// "resets …" with the window's forecast right-aligned beside it; a long "projected 100%
+    /// in …" doesn't fit a column beside the countdown, so it drops to its own line. No
+    /// forecast while the header shows the "Stale" pill or a `LoginPill`.
+    @ViewBuilder
+    private func resetsLine(_ data: CellData, now: Date, loginNeeded: Bool) -> some View {
+        let resets = Text("resets \(UsageFormatting.resetCountdown(until: data.resetsAt))")
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(.tertiary).lineLimit(1)
+        if !loginNeeded, !UsageSnapshot.isStale(fetchedAt: data.fetchedAt, now: now),
+           let forecast = UsageForecast.outcome(percent: Double(data.percent), resetsAt: data.resetsAt,
+                                                window: data.window, fetchedAt: data.fetchedAt, now: now) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    resets
+                    Spacer(minLength: 4)
+                    UsageForecastLabel(outcome: forecast)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    resets
+                    UsageForecastLabel(outcome: forecast)
+                }
+            }
+        } else {
+            resets
+        }
+    }
+
     /// One per-model weekly limit, folded under the 7-Day numbers. Same rollover and
     /// "critical" rule as the single-account `AccountRowView` section.
-    private func modelLine(_ limit: ModelLimit, now: Date) -> some View {
+    private func modelLine(_ limit: ModelLimit, now: Date, dim: Double) -> some View {
         let shown = UsageSnapshot.effectivePercent(limit.percent, resetsAt: limit.resetsAt, now: now)
         let color: Color = (limit.severity == "critical" && shown > 0) ? .red : UsageColor.level(shown)
         return VStack(alignment: .leading, spacing: 2) {
@@ -246,9 +298,9 @@ struct UsageMatrixView: View {
                     .foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 2)
                 Text("\(shown)%").font(.system(size: 10, weight: .semibold))
-                    .monospacedDigit().foregroundStyle(color)
+                    .monospacedDigit().foregroundStyle(color).opacity(dim)
             }
-            ProgressBarView(percent: shown, color: color, height: 3)
+            ProgressBarView(percent: shown, color: color, height: 3).opacity(dim)
             Text("resets \(UsageFormatting.resetCountdown(until: limit.resetsAt))")
                 .font(.system(size: 9, design: .monospaced))
                 .foregroundStyle(.tertiary).lineLimit(1)
@@ -258,26 +310,72 @@ struct UsageMatrixView: View {
 
     // MARK: - Trend row
 
+    /// Collapsed, the row is just its label: the sparkline cells (and their dividers) go.
     private var trendRow: some View {
         row {
-            labelCell("Trend", "recent")
-            ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
-                columnDivider(index)
-                Group {
-                    if column.history.count >= 2 {
-                        SparklineView(dataPoints: column.history)
-                    } else {
-                        Text("—").font(.system(size: 15)).foregroundStyle(.quaternary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+            trendLabel
+            if viewModel.showTrend { trendCells }
+        }
+    }
+
+    /// The Trend row's label doubles as its collapse toggle (persisted in
+    /// `AccountsViewModel.showTrend`).
+    private var trendLabel: some View {
+        let shown = viewModel.showTrend
+        return Button {
+            withAnimation { viewModel.showTrend.toggle() }
+        } label: {
+            HStack(alignment: .top, spacing: 3) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Trend").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("recent").font(.system(size: 9)).foregroundStyle(.tertiary)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 9)
-                .frame(width: Self.columnWidth, alignment: .leading)
+                Image(systemName: shown ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+                    .padding(.top, 3)
             }
+            .padding(.leading, 4).padding(.trailing, 6).padding(.top, 11)
+            .frame(width: Self.labelWidth, alignment: .leading)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(shown ? "Hide trend" : "Show trend")
+        .accessibilityLabel("Trend")
+        .accessibilityValue(shown ? "expanded" : "collapsed")
+    }
+
+    private var trendCells: some View {
+        ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
+            columnDivider(index)
+            Group {
+                if column.history.count >= 2 {
+                    SparklineView(dataPoints: column.history)
+                } else {
+                    Text("—").font(.system(size: 15)).foregroundStyle(.quaternary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 9)
+            .frame(width: Self.columnWidth, alignment: .leading)
         }
     }
 
     // MARK: - Shared cell scaffolding
+
+    /// A full-height wash behind each account column in its provider's tint, laid out with
+    /// the same widths as the rows (label column, then divider + column per account).
+    private var providerTints: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: Self.labelWidth)
+            ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
+                if index > 0 { Color.clear.frame(width: 0.5) }
+                Color(nsColor: ProviderShape.columnTint(for: column.account.provider))
+                    .frame(width: Self.columnWidth)
+            }
+        }
+        .allowsHitTesting(false)
+    }
 
     private func labelCell(_ title: String, _ subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {

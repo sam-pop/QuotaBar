@@ -68,7 +68,7 @@ enum MultiAccountMenuBar {
 
     /// Whether the bar marks each account with its provider's shape instead of a dot: only
     /// when the tracked accounts span more than one provider. A single-provider install —
-    /// all Claude, or all OpenAI — renders exactly as before.
+    /// every account from one provider — renders exactly as before.
     static func providerShapes(for providers: [Provider]) -> Bool {
         Set(providers).count > 1
     }

@@ -5,6 +5,7 @@ enum UsageAPIError: LocalizedError {
     case tokenExpired
     case requestFailed(Error)
     case invalidResponse(Int)
+    case rateLimited(retryAfter: TimeInterval?)
     case decodingFailed(Error)
 
     var errorDescription: String? {
@@ -19,7 +20,20 @@ enum UsageAPIError: LocalizedError {
             return "HTTP \(code)"
         case .decodingFailed(let error):
             return "Decode error: \(error.localizedDescription)"
+        case .rateLimited:
+            return "Rate limited"
         }
+    }
+
+    /// Maps a non-2xx usage response. A 429 becomes `.rateLimited`, carrying `Retry-After`
+    /// only when it is a positive number of seconds — observed 2026-12-06: Anthropic's usage
+    /// endpoint sent `retry-after: 0` on every 429 for 10+ minutes, so 0 means "no hint".
+    /// Non-finite values ("inf", "nan") are dropped and the rest capped at an hour, so a bogus
+    /// header can't park an account for days. The HTTP-date form is ignored.
+    static func forStatus(_ code: Int, retryAfter: String?) -> UsageAPIError {
+        guard code == 429 else { return .invalidResponse(code) }
+        let seconds = retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
+        return .rateLimited(retryAfter: seconds.flatMap { $0.isFinite && $0 > 0 ? min($0, 3600) : nil })
     }
 
     var isAuthError: Bool {
@@ -68,7 +82,8 @@ enum UsageAPIService {
         }
 
         guard (200...299).contains(httpResponse.statusCode) else {
-            throw UsageAPIError.invalidResponse(httpResponse.statusCode)
+            throw UsageAPIError.forStatus(httpResponse.statusCode,
+                                          retryAfter: httpResponse.value(forHTTPHeaderField: "retry-after"))
         }
 
         return try decode(data)

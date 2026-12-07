@@ -127,7 +127,7 @@ enum OpenAIUsageService {
             throw UsageAPIError.requestFailed(URLError(.badServerResponse))
         }
         guard (200...299).contains(http.statusCode) else {
-            throw UsageAPIError.invalidResponse(http.statusCode)
+            throw UsageAPIError.forStatus(http.statusCode, retryAfter: http.value(forHTTPHeaderField: "retry-after"))
         }
         return data
     }

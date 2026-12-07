@@ -11,16 +11,16 @@ struct AccountsViewModelOpenAILoginTests {
     /// touched the Anthropic adapter (and vice versa).
     private final class Script: @unchecked Sendable {
         let pkce = OAuthPKCE.generate()
-        var openAIBeginError: Error?
-        var openAICallbackCode: String? = "code-1"
-        var openAIBeginCalls = 0
-        var anthropicBeginCalls = 0
-        var openAIExchangeCalls = 0
-        var openAIIdentity: Result<AccountIdentity, Error> = .success(
+        @Locked var openAIBeginError: Error?
+        @Locked var openAICallbackCode: String? = "code-1"
+        @Locked var openAIBeginCalls = 0
+        @Locked var anthropicBeginCalls = 0
+        @Locked var openAIExchangeCalls = 0
+        @Locked var openAIIdentity: Result<AccountIdentity, Error> = .success(
             AccountIdentity(uuid: "cg-1", email: "sam@example.com", displayName: nil))
-        var openAIUsageCalls = 0
-        var notifications: [UNNotificationRequest] = []
-        var openedCount = 0
+        @Locked var openAIUsageCalls = 0
+        @Locked var notifications: [UNNotificationRequest] = []
+        @Locked var openedCount = 0
     }
 
     private func ephemeralDefaults() -> UserDefaults {

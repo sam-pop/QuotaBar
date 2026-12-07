@@ -1,6 +1,6 @@
 # QuotaBar
 
-A lightweight macOS menu bar app that shows your Claude and OpenAI (Codex) usage limits at a glance. Zero dependencies — just Apple frameworks.
+A lightweight macOS menu bar app that shows your Claude, OpenAI (Codex) and Google Antigravity usage limits at a glance. Zero dependencies — just Apple frameworks.
 
 > Formerly ClaudeUsageBar; renamed when OpenAI/Codex support landed. Existing installs keep working — the bundle identifier and Keychain item are unchanged.
 
@@ -13,7 +13,7 @@ A lightweight macOS menu bar app that shows your Claude and OpenAI (Codex) usage
 
 QuotaBar sits in your menu bar showing a usage window and its reset countdown. Click to see full details — both usage windows, color-coded progress bars, live countdowns, and a 24-hour usage trend sparkline.
 
-It signs in on its own — a browser OAuth login (authorization code + PKCE) straight to Anthropic or OpenAI — and calls the usage API directly. Claude Code doesn't need to be installed, or logged in, or running.
+It signs in on its own — a browser OAuth login (authorization code + PKCE) straight to Anthropic or OpenAI — and calls the usage API directly. Claude Code doesn't need to be installed, or logged in, or running. Antigravity is the exception: QuotaBar reads it from the Antigravity CLI instead of signing in itself (see [Antigravity accounts](#antigravity-accounts)).
 
 **Multiple accounts.** Track more than one Claude account at once (e.g. personal + work). Each is signed in independently through its own browser login and refreshes independently, so nothing about one account affects another. With one account the menu bar is unchanged; with two or more it shows a compact per-account summary like `P 45% · W 82%`, with a full breakdown per account in the popover. See [Multiple accounts](#multiple-accounts).
 
@@ -22,9 +22,12 @@ It signs in on its own — a browser OAuth login (authorization code + PKCE) str
 - Sign in with just a browser — no Claude Code CLI, install, or login required
 - Track one or more Claude accounts, each signed in and refreshing independently
 - Track OpenAI / Codex accounts alongside Claude accounts — sign in with your ChatGPT account
+- Track a Google Antigravity account, read from the Antigravity CLI (`agy`)
 - Compact multi-account menu bar (`P 45% · W 82%`) with editable per-account prefixes
 - Color-coded (green / yellow / red) by usage level
 - Live reset countdowns that tick every second
+- A projected-100% warning under each bar when the current pace would hit the limit before it resets
+- Columns tinted by provider (Claude orange, OpenAI neutral, Antigravity blue), and a Trend row you can collapse
 - Menu-bar display modes — **Auto** (whichever window is higher), **5h**, or **7d**
 - Per-account, per-window system notifications at configurable thresholds (default 80% and 90%)
 - Proactive token refresh before expiry, with a reactive 401/403 fallback
@@ -46,7 +49,7 @@ Or just `make run` to build and launch without installing.
 ## Usage
 
 1. **Launch the app** — appears in your menu bar, empty
-2. Click the menu bar icon, then **Add account… → Claude** — approve the sign-in in the browser tab that opens
+2. Click the menu bar icon, then **Add account… → Claude** — approve the sign-in in the browser tab that opens. (**OpenAI / Codex** works the same way; **Antigravity** needs no sign-in here — see [Antigravity accounts](#antigravity-accounts).)
 3. **Allow notifications** — for usage threshold alerts
 
 ## Multiple accounts
@@ -87,6 +90,14 @@ OpenAI shows a 5-hour and a weekly window, which land on the same rows as Claude
 
 When your accounts span both providers, the menu bar marks each one with its provider's logo (Claude in its brand orange, OpenAI monochrome; never tinted by usage level) instead of a dot, and each column in the popover gets a provider chip. With one provider, nothing changes.
 
+## Antigravity accounts
+
+**Add account… → Antigravity** needs the Antigravity CLI installed (`brew install --cask antigravity-cli`) and signed in — run `agy` once in Terminal to sign in. QuotaBar looks for `agy` in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`, and runs `agy usage --json` on each refresh. It never sees or stores Google credentials; there is no browser login, paste code, or **Log in again** pill for Antigravity. If `agy` isn't found, the account says so with the install command; if `agy` isn't signed in, it says to run `agy` in Terminal to sign in; any other failure shows the first line of the CLI's error; a run that takes longer than 30 seconds is stopped. While **Add account… → Antigravity** checks the CLI, the menu reads **Checking Antigravity…**. Once the account has shown usage, a later failure appears as a line under its usage (and in the matrix column, under the freshness line) while the last numbers stay up and go stale.
+
+Antigravity reports a 5-hour and a weekly limit per model group. The 5-Hour and 7-Day rows show the group closest to its limit; when more than one group reports a weekly limit, each also gets its own weekly line, labeled **Gemini** or **Claude + GPT**, like a per-model limit. A limit that hasn't been used yet shows no reset countdown.
+
+The CLI's output carries no account email, so the account is labeled **Antigravity** and shows no email. QuotaBar tracks one Antigravity account — the one `agy` is signed into; adding it again just says it's already tracked. With accounts from more than one provider, it gets the Gemini mark, monochrome like OpenAI's.
+
 ## Screenshots
 
 **Menu bar** — a compact per-account readout (default), or stacked 5h/7d mini-bars in "Bars" mode:
@@ -95,9 +106,9 @@ When your accounts span both providers, the menu bar marks each one with its pro
 
 ![Menu bar — Bars mode](screenshots/menubar-bars.png)
 
-**Popover** — accounts side by side, one row per usage window so the same stat is easy to compare; the higher account in each row is flagged `PEAK`, and an account whose login has expired gets a one-tap **Log in again** pill:
+**Popover** — accounts side by side, one row per usage window so the same stat is easy to compare. Each column is faintly tinted by provider; the higher account in each row is flagged `PEAK`; an account whose login has expired gets a one-tap **Log in again** pill. Under each bar, **lasts** means you'll reach the reset at your current pace, and **⚠ projected 100% in …** means you won't. Click **Trend** to collapse the sparkline row (remembered across launches). **Add account…** sits in the footer next to the menu-bar mode picker, or on the bottom line when the popover is narrow:
 
-<img src="screenshots/popover-matrix.png" width="606" alt="Multi-account comparison popover with Claude and OpenAI accounts">
+<img src="screenshots/popover-four-accounts.png" width="780" alt="Multi-account popover with two Claude accounts, an OpenAI account and an Antigravity account, sample data">
 
 ## How It Works
 
@@ -147,10 +158,12 @@ auth.openai.com                     │
 | **Single-item Keychain store** | All accounts in one app-owned Keychain item; verified writes never clobber other accounts |
 | **Independent token refresh** | Each account refreshes proactively before expiry; reactive 401/403 fallback; breaker trips only on real rejections |
 | **Identity-guarded re-auth** | Re-authing a dead login verifies the browser signed into the right account before overwriting anything, once its identity is known |
-| **Exponential backoff** | Retries transient errors with jittered backoff; auth errors take the token-refresh path |
-| **24h sparkline** | Per account; samples every 5min, up to 288 points |
+| **Exponential backoff** | Retries transient errors with jittered backoff; auth errors take the token-refresh path; a 429 pauses that account's polling for 2 min, doubling per repeat up to 15 min (longer if `Retry-After` says so) |
+| **24h sparkline** | Per account; samples every 5min, up to 288 points; the matrix's Trend row collapses with one click |
+| **Run-out forecast** | Linear projection from the usage so far in the window: `⚠ projected 100% in 2d 10h` if it beats the reset, otherwise `lasts`; projected as of the last fetch, and hidden for the first 10% of a window, when the data is stale, or while the account needs a login |
+| **Dead-login detection** | When both tokens are past expiry and the refresh is rejected, the account shows **Log in again** instead of retrying a dead token |
 | **Namespaced persistence** | Last data + history saved per account in UserDefaults |
-| **Graceful errors** | Shows stale data + error banner instead of a blank screen |
+| **Graceful errors** | Shows stale data (dimmed) + error banner instead of a blank screen; a rate-limited account reads "Rate limited · retrying in …", and ↻ retries it right away |
 
 ### Configuring notification thresholds
 
@@ -175,7 +188,7 @@ QuotaBar/
 │   ├── Models/
 │   │   ├── UsageData.swift          # API response + snapshot + history
 │   │   ├── Account.swift            # Account identity + AccountsStore (accounts.v1)
-│   │   ├── Provider.swift           # Which vendor an account belongs to (Claude / OpenAI)
+│   │   ├── Provider.swift           # Which vendor an account belongs to (Claude / OpenAI / Antigravity)
 │   │   └── AccountPersistence.swift # Per-account snapshot/history (namespaced)
 │   ├── Logic/                       # Pure, unit-tested units
 │   │   ├── MenuBarSelection.swift   # Which window a single account shows
@@ -183,6 +196,7 @@ QuotaBar/
 │   │   ├── MultiAccountMenuBar.swift# Prefix dedupe + compact composition
 │   │   ├── UsageComparison.swift    # Matrix popover: per-row leaders, model unions
 │   │   ├── UsageFormatting.swift    # Countdown / "updated" formatters
+│   │   ├── UsageForecast.swift      # Projected-100% vs. reset (run-out forecast)
 │   │   ├── ThresholdTracker.swift   # Per-window threshold crossings + hysteresis
 │   │   ├── HistoryBuffer.swift      # 5-min sampling, 288-point cap
 │   │   ├── RefreshCircuitBreaker.swift # Trip-on-rejection + timed re-arm
@@ -204,6 +218,8 @@ QuotaBar/
 │   │   ├── OpenAIOAuthModels.swift  # OpenAI endpoints + pinned localhost:1455 redirect
 │   │   ├── OpenAILoginService.swift # OpenAI token exchange/refresh body + decoding
 │   │   ├── OpenAIUsageService.swift # ChatGPT rate-limit response → usage + identity
+│   │   ├── AntigravityCLI.swift     # Runs `agy usage --json` (fixed paths, no shell, timeout)
+│   │   ├── AntigravityUsageService.swift # `agy` output → usage; CLI error messages
 │   │   ├── ProfileService.swift     # GET /api/oauth/profile (account identity)
 │   │   └── UsageAPIService.swift    # Usage API client + error classification
 │   ├── ViewModels/
@@ -253,4 +269,4 @@ CI runs the same build + test on every push and pull request (see the badge abov
 
 MIT
 
-Provider marks are from [simple-icons](https://simple-icons.org) (CC0). Claude and OpenAI logos are trademarks of Anthropic and OpenAI respectively and are used only to identify each account's provider.
+Provider marks are from [simple-icons](https://simple-icons.org) (CC0), including the "Google Gemini" mark used for Antigravity. Claude, OpenAI and Gemini logos are trademarks of Anthropic, OpenAI and Google respectively and are used only to identify each account's provider.

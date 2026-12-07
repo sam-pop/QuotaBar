@@ -2,7 +2,8 @@ import Foundation
 
 /// One tracked account. `id` is the app's own stable handle and the key into the
 /// credential map; `accountUUID`/`email` come from the provider's identity call at capture
-/// time (Anthropic: the OAuth profile endpoint; OpenAI: the usage endpoint) and drive
+/// time (Anthropic: the OAuth profile endpoint; OpenAI: the usage endpoint; Antigravity: a
+/// fixed identity, since `agy` keeps its own sign-in) and drive
 /// labeling, dedupe, and the re-auth identity guard. `provider` never changes for the life
 /// of an account: the adapter attached to its runtime is chosen from it.
 struct Account: Codable, Identifiable, Equatable {

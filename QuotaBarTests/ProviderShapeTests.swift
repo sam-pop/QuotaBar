@@ -27,10 +27,10 @@ struct ProviderShapeTests {
         #expect(rect.insetBy(dx: -0.01, dy: -0.01).contains(path.bounds))
     }
 
-    @Test("Both provider marks load from the asset catalog as template images")
+    @Test("Every provider mark loads from the asset catalog as a template image")
     func marksLoadAsTemplateImages() throws {
         #expect(ProviderShape.dot.image == nil)
-        for shape in [ProviderShape.claudeMark, .openAIMark] {
+        for shape in [ProviderShape.claudeMark, .openAIMark, .antigravityMark] {
             let image = try #require(shape.image, "\(shape)")
             #expect(image.isTemplate, "\(shape)")
             #expect(image.size.width > 0 && image.size.height > 0, "\(shape)")
@@ -40,7 +40,7 @@ struct ProviderShapeTests {
     @Test("A menu image is square at the asked point size, orange for Claude, template for OpenAI")
     func menuImages() throws {
         #expect(ProviderShape.dot.menuImage(pointSize: 14) == nil)
-        for shape in [ProviderShape.claudeMark, .openAIMark] {
+        for shape in [ProviderShape.claudeMark, .openAIMark, .antigravityMark] {
             let image = try #require(shape.menuImage(pointSize: 14), "\(shape)")
             #expect(image.size == NSSize(width: 14, height: 14), "\(shape)")
         }
@@ -68,6 +68,7 @@ struct ProviderShapeTests {
         #expect((claude.greenComponent * 1000).rounded() / 1000 == 0.467)   // 0x77
         #expect((claude.blueComponent * 1000).rounded() / 1000 == 0.341)    // 0x57
         #expect(ProviderShape.openAIMark.brandColor == nil)
+        #expect(ProviderShape.antigravityMark.brandColor == nil)
         #expect(ProviderShape.dot.brandColor == nil)
     }
 
@@ -99,6 +100,30 @@ struct ProviderShapeTests {
         #expect(openAI.allSatisfy {
             abs($0.redComponent - $0.greenComponent) < 0.02 && abs($0.greenComponent - $0.blueComponent) < 0.02
         })
+    }
+
+    @Test("Matrix column tints: Claude orange, OpenAI primary, Antigravity blue; subtler in light mode")
+    func columnTints() throws {
+        func resolved(_ provider: Provider, _ name: NSAppearance.Name) throws -> NSColor {
+            var color: NSColor?
+            try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                color = ProviderShape.columnTint(for: provider).usingColorSpace(.sRGB)
+            }
+            return try #require(color)
+        }
+        func check(_ provider: Provider, rgb: UInt32, alpha: CGFloat, _ name: NSAppearance.Name) throws {
+            let c = try resolved(provider, name)
+            let want = [(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF].map { CGFloat($0) / 255 }
+            let got = [c.redComponent, c.greenComponent, c.blueComponent]
+            #expect(zip(got, want).allSatisfy { abs($0 - $1) < 0.005 }, "\(provider) \(name): \(got)")
+            #expect(abs(c.alphaComponent - alpha) < 0.001, "\(provider) \(name): \(c.alphaComponent)")
+        }
+        try check(.anthropic, rgb: 0xD9_77_57, alpha: 0.07, .darkAqua)
+        try check(.anthropic, rgb: 0xD9_77_57, alpha: 0.05, .aqua)
+        try check(.antigravity, rgb: 0x4A_9E_FF, alpha: 0.07, .darkAqua)
+        try check(.antigravity, rgb: 0x4A_9E_FF, alpha: 0.05, .aqua)
+        try check(.openai, rgb: 0xFF_FF_FF, alpha: 0.035, .darkAqua)
+        try check(.openai, rgb: 0x00_00_00, alpha: 0.03, .aqua)
     }
 
     @Test("A mixed-provider bar is wider than the same accounts under one provider")

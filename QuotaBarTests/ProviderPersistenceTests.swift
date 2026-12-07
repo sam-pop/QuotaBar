@@ -29,6 +29,19 @@ struct ProviderPersistenceTests {
         #expect(loaded[0].provider == .openai)
     }
 
+    @Test("An Antigravity account and credential tag round-trip as \"antigravity\"")
+    func antigravityRoundTrips() throws {
+        let store = AccountsStore(defaults: ephemeralDefaults())
+        store.save([Account(label: "Antigravity", accountUUID: "antigravity-cli", email: nil, provider: .antigravity)])
+        #expect(store.load().map(\.provider) == [.antigravity])
+        #expect(Provider.lenient("antigravity") == .antigravity)
+
+        let creds = CachedCredentials(accessToken: "", refreshToken: nil, expiresAt: nil, provider: .antigravity)
+        let json = String(decoding: try JSONEncoder().encode(creds), as: UTF8.self)
+        #expect(json.contains(#""provider":"antigravity""#))
+        #expect(try JSONDecoder().decode(CachedCredentials.self, from: Data(json.utf8)) == creds)
+    }
+
     @Test("An unknown provider string decodes as Anthropic and the rest of the list survives")
     func unknownProviderIsLenient() throws {
         let json = #"""
