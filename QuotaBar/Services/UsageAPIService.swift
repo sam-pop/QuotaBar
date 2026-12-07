@@ -28,11 +28,12 @@ enum UsageAPIError: LocalizedError {
     /// Maps a non-2xx usage response. A 429 becomes `.rateLimited`, carrying `Retry-After`
     /// only when it is a positive number of seconds — observed 2026-12-06: Anthropic's usage
     /// endpoint sent `retry-after: 0` on every 429 for 10+ minutes, so 0 means "no hint".
-    /// The HTTP-date form is ignored.
+    /// Non-finite values ("inf", "nan") are dropped and the rest capped at an hour, so a bogus
+    /// header can't park an account for days. The HTTP-date form is ignored.
     static func forStatus(_ code: Int, retryAfter: String?) -> UsageAPIError {
         guard code == 429 else { return .invalidResponse(code) }
         let seconds = retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
-        return .rateLimited(retryAfter: seconds.flatMap { $0 > 0 ? $0 : nil })
+        return .rateLimited(retryAfter: seconds.flatMap { $0.isFinite && $0 > 0 ? min($0, 3600) : nil })
     }
 
     var isAuthError: Bool {

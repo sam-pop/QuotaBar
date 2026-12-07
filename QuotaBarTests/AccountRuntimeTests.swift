@@ -438,6 +438,43 @@ struct AccountRuntimeTests {
         #expect(runtime.snapshot?.fiveHourPercent == 42)
     }
 
+    @Test("A 429 from a refresh made stale by credentialsReplaced sets no rate-limit window")
+    func staleRateLimitSetsNoWindow() async throws {
+        let defaults = ephemeralDefaults()
+        let id = UUID()
+        let store = InMemoryAccountCredentialStore([
+            id: CachedCredentials(accessToken: "sk-ant-oat01-old", refreshToken: "r-old", expiresAt: nil)
+        ])
+        let manager = AccountCredentialManager(store: store)
+        let gate = AsyncGate()
+        let deps = AccountRuntime.Dependencies(
+            fetchUsage: { token in
+                if token == "sk-ant-oat01-old" {
+                    await gate.arriveAndWait()
+                    throw UsageAPIError.rateLimited(retryAfter: 600)
+                }
+                return self.response(five: 42, seven: 42)
+            },
+            refreshToken: { $0 },
+            now: { self.t0 }
+        )
+        let runtime = AccountRuntime(id: id, credentials: manager,
+                                     persistence: AccountPersistence(defaults: defaults, accountID: id),
+                                     deps: deps)
+
+        let staleTick = Task { await runtime.refresh() }
+        await gate.waitUntilArrived()
+        try manager.update(id: id, credentials: CachedCredentials(
+            accessToken: "sk-ant-oat01-new", refreshToken: "r-new", expiresAt: nil))
+        await runtime.credentialsReplaced()
+
+        await gate.release()
+        await staleTick.value
+
+        #expect(runtime.rateLimitedUntil == nil)
+        #expect(runtime.snapshot?.fiveHourPercent == 42)
+    }
+
     // MARK: - Dead login (access + refresh token both past expiry)
 
     /// Runtime over one stored credential at the suite's fixed clock.
@@ -517,8 +554,8 @@ struct AccountRuntimeTests {
         #expect(runtime.needsReAuth == false)
     }
 
-    @Test("No refresh-token expiry (OpenAI-style), refresh fails, fetch 429s: no re-auth (unchanged)")
-    func nilRefreshExpiryKeepsOldBehavior() async {
+    @Test("No refresh-token expiry (OpenAI-style), access expired, refresh rejected: re-auth, no usage fetch")
+    func nilRefreshExpiryRejectedRefreshIsDead() async {
         let now = t0
         var fetchCalls = 0
         let runtime = makeExpiryRuntime(
@@ -529,8 +566,65 @@ struct AccountRuntimeTests {
 
         await runtime.refresh()
 
+        #expect(fetchCalls == 0)
+        #expect(runtime.needsReAuth == true)
+    }
+
+    @Test("Refresh-token expiry still ahead, access expired, refresh rejected: re-auth, no usage fetch")
+    func futureRefreshExpiryRejectedRefreshIsDead() async {
+        let now = t0
+        var fetchCalls = 0
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(-3600),
+            refreshTokenExpiresAt: now.addingTimeInterval(20 * 86_400),
+            refresh: { _ in throw KeychainServiceError.refreshFailed(status: 400, body: "invalid_grant") },
+            fetch: { _ in fetchCalls += 1; throw UsageAPIError.rateLimited(retryAfter: nil) })
+
+        await runtime.refresh()
+
+        #expect(fetchCalls == 0)
+        #expect(runtime.needsReAuth == true)
+        #expect(runtime.rateLimitedUntil == nil)
+    }
+
+    @Test("Refresh-token expiry still ahead, access expired, refresh fails transiently (503): fetch, no re-auth")
+    func futureRefreshExpiryTransientRefreshStillFetches() async {
+        let now = t0
+        var fetchCalls = 0
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(-3600),
+            refreshTokenExpiresAt: now.addingTimeInterval(20 * 86_400),
+            refresh: { _ in throw KeychainServiceError.refreshFailed(status: 503, body: "") },
+            fetch: { _ in fetchCalls += 1; throw UsageAPIError.rateLimited(retryAfter: nil) })
+
+        await runtime.refresh()
+
         #expect(fetchCalls == 1)
         #expect(runtime.needsReAuth == false)
+    }
+
+    @Test("Token near expiry, refresh succeeds, fetch 429s: one refresh, rate-limited, no re-auth")
+    func refreshSucceedsThenRateLimited() async {
+        let now = t0
+        var refreshCalls = 0
+        var fetchedWith: [String] = []
+        let runtime = makeExpiryRuntime(
+            expiresAt: now.addingTimeInterval(60),
+            refreshTokenExpiresAt: now.addingTimeInterval(20 * 86_400),
+            refresh: { old in
+                refreshCalls += 1
+                return CachedCredentials(accessToken: "sk-ant-oat01-new", refreshToken: old.refreshToken,
+                                         expiresAt: now.addingTimeInterval(3600))
+            },
+            fetch: { token in fetchedWith.append(token); throw UsageAPIError.rateLimited(retryAfter: nil) })
+
+        await runtime.refresh()
+
+        #expect(refreshCalls == 1)
+        #expect(fetchedWith == ["sk-ant-oat01-new"])
+        #expect(runtime.needsReAuth == false)
+        #expect(runtime.rateLimitedUntil == now.addingTimeInterval(120))
+        #expect(runtime.state == .error(UsageAPIError.rateLimited(retryAfter: nil).localizedDescription))
     }
 
     @Test("Access token still valid while the refresh token is past expiry: fetch still happens")

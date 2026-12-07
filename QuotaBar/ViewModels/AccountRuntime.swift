@@ -72,7 +72,9 @@ final class AccountRuntime {
     /// are skipped without a network call. Cleared by a fetch that ends any other way and by
     /// `credentialsReplaced()`.
     private(set) var rateLimitedUntil: Date?
-    /// 429s in a row since the last successful fetch; drives the doubling backoff.
+    /// 429s in a row since the last successful fetch, counting only those that arrive with no
+    /// window active — a forced refresh's 429 inside a window keeps the current step. Drives
+    /// the doubling backoff.
     private var consecutiveRateLimits = 0
 
     private let credentials: AccountCredentialManager
@@ -134,9 +136,11 @@ final class AccountRuntime {
             state = .error(error.localizedDescription)
             needsReAuth = error.needsReLogin
             if case .rateLimited(let retryAfter) = error {
-                consecutiveRateLimits += 1
-                rateLimitedUntil = deps.now().addingTimeInterval(
+                let now = deps.now()
+                if rateLimitedUntil.map({ now >= $0 }) ?? true { consecutiveRateLimits += 1 }
+                let until = now.addingTimeInterval(
                     max(retryAfter ?? 0, Self.rateLimitBackoff(consecutive: consecutiveRateLimits)))
+                rateLimitedUntil = max(rateLimitedUntil ?? until, until)
             } else {
                 rateLimitedUntil = nil
             }
@@ -205,17 +209,16 @@ final class AccountRuntime {
         refreshTokenExpiresAt = creds.refreshTokenExpiresAt
         checkLoginExpiry(creds.refreshTokenExpiresAt)
 
-        // Known-dead login: the access token AND the refresh token are both past expiry, and
-        // the refresh above was rejected or refused by the breaker. Don't fetch —
-        // observed: Anthropic's usage endpoint answered an expired token with 429
+        // Known-dead login: the access token is past expiry and the refresh above was rejected
+        // or refused by the breaker, whatever `refreshTokenExpiresAt` says (OpenAI never sets
+        // it; a stored future date doesn't outrank the token endpoint's rejection). Don't
+        // fetch — observed: Anthropic's usage endpoint answered an expired token with 429
         // rate_limit_error (2026-12-06), not 401, so the reactive path below never saw an
         // auth error and the account sat "Stale" instead of asking for a login.
-        // A nil `expiresAt` or a nil `refreshTokenExpiresAt` (OpenAI never sets the latter;
-        // legacy payloads may lack either) skips this check and keeps the old behavior.
+        // A transient refresh failure leaves `refreshTokenDead` false and still fetches; a
+        // nil `expiresAt` (legacy payloads) skips this check.
         let now = deps.now()
-        if refreshTokenDead,
-           let accessExpiry = creds.expiresAt, accessExpiry <= now,
-           let refreshExpiry = creds.refreshTokenExpiresAt, refreshExpiry <= now {
+        if refreshTokenDead, let accessExpiry = creds.expiresAt, accessExpiry <= now {
             throw UsageAPIError.tokenExpired
         }
 

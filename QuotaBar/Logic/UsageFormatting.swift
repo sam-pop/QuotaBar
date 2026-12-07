@@ -10,7 +10,7 @@ enum UsageFormatting {
         guard let date else { return "—" }
         let seconds = max(0, date.timeIntervalSince(now))
         if seconds < 60 { return "now" }
-        let totalMinutes = Int(seconds) / 60
+        let totalMinutes = wholeSeconds(seconds) / 60
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
         let days = hours / 24
@@ -27,7 +27,7 @@ enum UsageFormatting {
 
     /// "just now" / "Ns ago" / "Nm ago" since a fetch time.
     static func lastUpdatedText(since date: Date, now: Date = Date()) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        let seconds = wholeSeconds(now.timeIntervalSince(date))
         if seconds < 5 { return "just now" }
         if seconds < 60 { return "\(seconds)s ago" }
         return "\(seconds / 60)m ago"
@@ -36,7 +36,7 @@ enum UsageFormatting {
     /// Fine-grained live countdown ("1h 2m" / "3m 4s" / "5s" / "now" / "—").
     static func liveCountdown(until date: Date?, now: Date = Date()) -> String {
         guard let date else { return "—" }
-        let total = max(0, Int(date.timeIntervalSince(now)))
+        let total = wholeSeconds(date.timeIntervalSince(now))
         if total == 0 { return "now" }
         let h = total / 3600
         let m = (total % 3600) / 60
@@ -57,6 +57,12 @@ enum UsageFormatting {
     static func rateLimitedHelp(provider: String, fetchedAt: Date?, now: Date) -> String {
         let lead = "\(provider) is rate-limiting usage requests for this account."
         guard let fetchedAt else { return lead }
-        return lead + " Showing data from \(max(0, Int(now.timeIntervalSince(fetchedAt))) / 60) min ago."
+        return lead + " Showing data from \(wholeSeconds(now.timeIntervalSince(fetchedAt)) / 60) min ago."
+    }
+
+    /// Whole non-negative seconds, clamped so a huge or infinite interval can't trap
+    /// `Int(_:)`; NaN reads as 0.
+    private static func wholeSeconds(_ interval: TimeInterval) -> Int {
+        interval.isNaN ? 0 : Int(min(max(interval, 0), 1e15))
     }
 }

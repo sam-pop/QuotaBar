@@ -62,19 +62,68 @@ struct RateLimitBackoffTests {
         #expect(h.fetchCalls == 1)
     }
 
-    @Test("Consecutive 429s double the backoff: 120, 240, 480, then a 900 s cap")
+    @Test("Consecutive 429s, each after the last window ended, double the backoff: 120, 240, 480, then a 900 s cap")
     func backoffDoublesAndCaps() async throws {
         let h = Harness(now: t0, results: [.failure(.rateLimited(retryAfter: nil))])
         let runtime = makeRuntime(h)
 
         var delays: [TimeInterval] = []
         for _ in 0..<5 {
-            await runtime.refresh(force: true)
-            delays.append(try #require(runtime.rateLimitedUntil).timeIntervalSince(h.now))
+            await runtime.refresh()
+            let until = try #require(runtime.rateLimitedUntil)
+            delays.append(until.timeIntervalSince(h.now))
+            h.now = until
         }
 
         #expect(delays == [120, 240, 480, 900, 900])
         #expect(h.refreshCalls == 0)
+    }
+
+    @Test("Forced 429s inside one window keep the step at 120 s; a 429 after it ends doubles to 240 s")
+    func forcedInsideWindowKeepsStep() async throws {
+        let h = Harness(now: t0, results: [.failure(.rateLimited(retryAfter: nil))])
+        let runtime = makeRuntime(h)
+
+        var delays: [TimeInterval] = []
+        for offset in [0.0, 30, 60] {
+            h.now = t0.addingTimeInterval(offset)
+            await runtime.refresh(force: true)
+            delays.append(try #require(runtime.rateLimitedUntil).timeIntervalSince(h.now))
+        }
+        #expect(delays == [120, 120, 120])
+        #expect(runtime.rateLimitedUntil == t0.addingTimeInterval(180))
+
+        h.now = t0.addingTimeInterval(180)
+        await runtime.refresh()
+        #expect(runtime.rateLimitedUntil == h.now.addingTimeInterval(240))
+        #expect(h.fetchCalls == 4)
+    }
+
+    @Test("A forced 429 inside a window never shortens it")
+    func forcedInsideWindowNeverShortens() async {
+        let h = Harness(now: t0, results: [.failure(.rateLimited(retryAfter: 600)),
+                                           .failure(.rateLimited(retryAfter: nil))])
+        let runtime = makeRuntime(h)
+        await runtime.refresh()
+        #expect(runtime.rateLimitedUntil == t0.addingTimeInterval(600))
+
+        h.now = t0.addingTimeInterval(10)
+        await runtime.refresh(force: true)
+        #expect(runtime.rateLimitedUntil == t0.addingTimeInterval(600))
+    }
+
+    @Test("A non-429 error from a forced refresh inside a window clears the window")
+    func forcedNon429ClearsWindow() async {
+        let h = Harness(now: t0, results: [.failure(.rateLimited(retryAfter: nil)),
+                                           .failure(.invalidResponse(404))])
+        let runtime = makeRuntime(h)
+        await runtime.refresh()
+        #expect(runtime.rateLimitedUntil != nil)
+
+        h.now = t0.addingTimeInterval(30)
+        await runtime.refresh(force: true)
+        #expect(runtime.rateLimitedUntil == nil)
+        #expect(h.fetchCalls == 2)
     }
 
     @Test("A Retry-After longer than the backoff wins")
@@ -101,8 +150,9 @@ struct RateLimitBackoffTests {
         await runtime.refresh(force: true)
         #expect(h.fetchCalls == 2)
 
-        // Past the (now 240 s) window, the periodic refresh fetches again.
-        h.now = t0.addingTimeInterval(60 + 241)
+        // The forced 429 at t0+60 landed inside the window: same 120 s step, so the
+        // window now ends at t0+180, and a periodic refresh after that fetches again.
+        h.now = t0.addingTimeInterval(181)
         await runtime.refresh()
         #expect(h.fetchCalls == 3)
     }
@@ -115,14 +165,15 @@ struct RateLimitBackoffTests {
                                            .failure(.rateLimited(retryAfter: nil))])
         let runtime = makeRuntime(h)
         await runtime.refresh()
-        await runtime.refresh(force: true)
-        #expect(runtime.rateLimitedUntil == t0.addingTimeInterval(240))
+        h.now = t0.addingTimeInterval(120)
+        await runtime.refresh()
+        #expect(runtime.rateLimitedUntil == h.now.addingTimeInterval(240))
 
         await runtime.refresh(force: true)
         #expect(runtime.rateLimitedUntil == nil)
 
         await runtime.refresh()
-        #expect(runtime.rateLimitedUntil == t0.addingTimeInterval(120))
+        #expect(runtime.rateLimitedUntil == h.now.addingTimeInterval(120))
     }
 
     @Test("credentialsReplaced clears the backoff and fetches inside the window")
@@ -175,13 +226,13 @@ struct RateLimitBackoffTests {
         let vm = AccountsViewModel(accountsStore: accountsStore, credentialStore: store,
                                    defaults: defaults, startTimer: false, deps: deps)
 
-        await vm.refreshAll()
+        // Wait for the init's own launch refresh to 429 and sync its window into the view
+        // state, so nothing below races it.
+        while vm.rateLimitedUntil[account.id] == nil { await Task.yield() }
         let afterFirst = counter.fetches
-        // The init's own launch refresh may also have fetched (and 429'd) first, which
-        // doubles the window to 240 s — either way it is synced into the view state.
-        #expect(afterFirst >= 1)
+        #expect(afterFirst == 1)
         let until = try #require(vm.rateLimitedUntil[account.id])
-        #expect(until == t0.addingTimeInterval(afterFirst == 1 ? 120 : 240))
+        #expect(until == t0.addingTimeInterval(120))
         #expect(vm.accountViews.first?.rateLimitedUntil == until)
         #expect(vm.needsReAuth[account.id] == false)
 
@@ -212,6 +263,34 @@ struct RateLimitBackoffTests {
         }
         #expect(UsageAPIError.rateLimited(retryAfter: nil).needsReLogin == false)
         #expect(UsageAPIError.rateLimited(retryAfter: nil).isAuthError == false)
+    }
+
+    @Test("Retry-After must be finite and > 0, and is capped at 3600 s")
+    func retryAfterSanitized() {
+        func retryAfter(_ header: String) -> TimeInterval? {
+            if case .rateLimited(let value) = UsageAPIError.forStatus(429, retryAfter: header) { return value }
+            Issue.record("429 must map to .rateLimited")
+            return nil
+        }
+        #expect(retryAfter("inf") == nil)
+        #expect(retryAfter("nan") == nil)
+        #expect(retryAfter("-5") == nil)
+        #expect(retryAfter("1e300") == 3600)
+        #expect(retryAfter("86400") == 3600)
+        #expect(retryAfter("3600") == 3600)
+    }
+
+    @Test("Countdown formatters don't trap on huge or infinite intervals")
+    func formattersSurviveHugeIntervals() {
+        for interval in [1e300, TimeInterval.infinity, -TimeInterval.infinity] {
+            let far = t0.addingTimeInterval(interval)
+            _ = UsageFormatting.resetCountdown(until: far, now: t0)
+            _ = UsageFormatting.liveCountdown(until: far, now: t0)
+            _ = UsageFormatting.rateLimitedText(until: far, now: t0)
+            _ = UsageFormatting.lastUpdatedText(since: far, now: t0)
+            _ = UsageFormatting.rateLimitedHelp(provider: "Anthropic", fetchedAt: far, now: t0)
+        }
+        #expect(UsageFormatting.resetCountdown(until: t0.addingTimeInterval(-.infinity), now: t0) == "now")
     }
 
     // MARK: - Pill text
