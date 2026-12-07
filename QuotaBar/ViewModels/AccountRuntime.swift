@@ -68,6 +68,12 @@ final class AccountRuntime {
     /// never read from the keychain on its own, so the coordinator can mirror it into a
     /// `@Published` property without per-render I/O.
     private(set) var refreshTokenExpiresAt: Date?
+    /// Set while the last fetch failed with a 429: periodic refreshes before this instant
+    /// are skipped without a network call. Cleared by a fetch that ends any other way and by
+    /// `credentialsReplaced()`.
+    private(set) var rateLimitedUntil: Date?
+    /// 429s in a row since the last successful fetch; drives the doubling backoff.
+    private var consecutiveRateLimits = 0
 
     private let credentials: AccountCredentialManager
     private let persistence: AccountPersistence
@@ -107,7 +113,9 @@ final class AccountRuntime {
         if let snapshot { self.state = .loaded(snapshot) }
     }
 
-    func refresh() async {
+    /// `force` is a user-initiated refresh: it fetches even inside a rate-limit window.
+    func refresh(force: Bool = false) async {
+        if !force, let until = rateLimitedUntil, deps.now() < until { return }
         let startEpoch = epoch
         if snapshot == nil { state = .loading }
         do {
@@ -116,6 +124,8 @@ final class AccountRuntime {
             snapshot = snap
             state = .loaded(snap)
             needsReAuth = false
+            rateLimitedUntil = nil
+            consecutiveRateLimits = 0
             persistence.saveSnapshot(snap)
             recordHistory(snap)
             checkThresholds(snap)
@@ -123,9 +133,17 @@ final class AccountRuntime {
             guard startEpoch == epoch else { return }
             state = .error(error.localizedDescription)
             needsReAuth = error.needsReLogin
+            if case .rateLimited(let retryAfter) = error {
+                consecutiveRateLimits += 1
+                rateLimitedUntil = deps.now().addingTimeInterval(
+                    max(retryAfter ?? 0, Self.rateLimitBackoff(consecutive: consecutiveRateLimits)))
+            } else {
+                rateLimitedUntil = nil
+            }
         } catch {
             guard startEpoch == epoch else { return }
             state = .error(error.localizedDescription)
+            rateLimitedUntil = nil
         }
         onChange()
     }
@@ -146,7 +164,14 @@ final class AccountRuntime {
         epoch += 1
         breaker.reset()
         needsReAuth = false
+        rateLimitedUntil = nil
+        consecutiveRateLimits = 0
         await refresh()
+    }
+
+    /// 120 s after the first 429, doubling per consecutive 429, capped at 15 minutes.
+    private static func rateLimitBackoff(consecutive: Int) -> TimeInterval {
+        min(120 * pow(2, Double(max(0, consecutive - 1))), 900)
     }
 
     // MARK: - Fetch with retry + OAuth refresh

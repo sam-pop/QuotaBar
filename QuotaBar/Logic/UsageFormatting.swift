@@ -45,4 +45,18 @@ enum UsageFormatting {
         if m > 0 { return "\(m)m \(s)s" }
         return "\(s)s"
     }
+
+
+    /// The status pill while an account's usage requests are rate-limited.
+    static func rateLimitedText(until date: Date, now: Date) -> String {
+        let wait = date.timeIntervalSince(now) < 60 ? "<1m" : resetCountdown(until: date, now: now)
+        return "Rate limited · retrying in \(wait)"
+    }
+
+    /// The rate-limited pill's tooltip; the age sentence only when there is data on screen.
+    static func rateLimitedHelp(provider: String, fetchedAt: Date?, now: Date) -> String {
+        let lead = "\(provider) is rate-limiting usage requests for this account."
+        guard let fetchedAt else { return lead }
+        return lead + " Showing data from \(max(0, Int(now.timeIntervalSince(fetchedAt))) / 60) min ago."
+    }
 }
