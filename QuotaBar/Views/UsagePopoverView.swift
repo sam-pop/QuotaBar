@@ -254,7 +254,7 @@ struct UsagePopoverView: View {
 
             HStack {
                 Button {
-                    Task { await viewModel.refreshAll() }
+                    Task { await viewModel.refreshAll(force: true) }
                 } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium))
                 }

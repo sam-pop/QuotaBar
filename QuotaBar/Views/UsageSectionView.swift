@@ -20,6 +20,7 @@ struct UsageSectionView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let shown = UsageSnapshot.effectivePercent(percent, resetsAt: resetsAt, now: context.date)
             let color = UsageColor.level(shown)
+            let dim = UsageSnapshot.isStale(fetchedAt: fetchedAt, now: context.date) ? 0.55 : 1
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -31,9 +32,10 @@ struct UsageSectionView: View {
                         .font(.system(.title3, design: .rounded, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(color)
+                        .opacity(dim)
                 }
 
-                ProgressBarView(percent: shown, color: color)
+                ProgressBarView(percent: shown, color: color).opacity(dim)
 
                 HStack(spacing: 4) {
                     Image(systemName: "clock.arrow.circlepath")

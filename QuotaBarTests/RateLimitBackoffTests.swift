@@ -139,6 +139,62 @@ struct RateLimitBackoffTests {
         #expect(runtime.snapshot != nil)
     }
 
+    // MARK: - View model wiring
+
+    private final class Counter: @unchecked Sendable {
+        @Locked var fetches = 0
+    }
+
+    @Test("The timer's refreshAll skips a rate-limited account; the ↻ button and the pill force a fetch")
+    func viewModelPeriodicVersusManual() async throws {
+        let suite = "RateLimitBackoffTests-vm-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let account = Account(label: "Work")
+        let accountsStore = AccountsStore(defaults: defaults)
+        accountsStore.save([account])
+        let store = InMemoryAccountCredentialStore([
+            account.id: CachedCredentials(accessToken: "sk-ant-oat01-tok", refreshToken: "r", expiresAt: nil)
+        ])
+        let counter = Counter()
+        var anthropic = ProviderAdapter.unavailable(.anthropic)
+        anthropic.fetchUsage = { _ in
+            counter.fetches += 1
+            throw UsageAPIError.rateLimited(retryAfter: nil)
+        }
+        let start = t0
+        let deps = AccountsViewModel.Dependencies(
+            adapters: ProviderAdapters(anthropic: anthropic, openai: .unavailable(.openai),
+                                       antigravity: .unavailable(.antigravity)),
+            openURL: { _ in },
+            now: { start },
+            resolveLegacyCredentials: { nil },
+            deleteLegacyArtifacts: {},
+            requestNotificationAuthorization: { nil },
+            addNotification: { _ in })
+        let vm = AccountsViewModel(accountsStore: accountsStore, credentialStore: store,
+                                   defaults: defaults, startTimer: false, deps: deps)
+
+        await vm.refreshAll()
+        let afterFirst = counter.fetches
+        // The init's own launch refresh may also have fetched (and 429'd) first, which
+        // doubles the window to 240 s — either way it is synced into the view state.
+        #expect(afterFirst >= 1)
+        let until = try #require(vm.rateLimitedUntil[account.id])
+        #expect(until == t0.addingTimeInterval(afterFirst == 1 ? 120 : 240))
+        #expect(vm.accountViews.first?.rateLimitedUntil == until)
+        #expect(vm.needsReAuth[account.id] == false)
+
+        await vm.refreshAll()                     // the 60 s timer tick
+        #expect(counter.fetches == afterFirst)
+
+        await vm.refreshAll(force: true)          // "Refresh all now"
+        #expect(counter.fetches == afterFirst + 1)
+
+        await vm.refresh(account.id)              // clicking the account's status pill
+        #expect(counter.fetches == afterFirst + 2)
+    }
+
     // MARK: - Service response mapping
 
     @Test("Status 429 maps to .rateLimited, with Retry-After seconds only when > 0")

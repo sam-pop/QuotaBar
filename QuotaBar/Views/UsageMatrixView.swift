@@ -139,6 +139,17 @@ struct UsageMatrixView: View {
         // how stale the numbers are matters less than the fact that they've stopped updating.
         if viewModel.loginAffordance(for: column.account.id) != .none {
             LoginPill(viewModel: viewModel, accountID: column.account.id, layout: .compact)
+        } else if let until = column.rateLimitedUntil {
+            // Replaces both "Stale · …" and "Couldn't load": the cause, and when it clears.
+            Button {
+                Task { await viewModel.refresh(column.account.id) }
+            } label: {
+                pill(text: UsageFormatting.rateLimitedText(until: until, now: now),
+                     systemImage: "arrow.clockwise", tint: .orange)
+            }
+            .buttonStyle(.plain)
+            .help(UsageFormatting.rateLimitedHelp(provider: column.account.provider.displayName,
+                                                  fetchedAt: column.snapshot?.fetchedAt, now: now))
         } else if let snapshot = column.snapshot {
             let stale = UsageSnapshot.isStale(fetchedAt: snapshot.fetchedAt, now: now)
             let ago = UsageFormatting.lastUpdatedText(since: snapshot.fetchedAt, now: now)
@@ -214,24 +225,25 @@ struct UsageMatrixView: View {
         Group {
             if let data {
                 let color: Color = UsageColor.level(data.percent)
+                let dim = UsageSnapshot.isStale(fetchedAt: data.fetchedAt, now: now) ? 0.55 : 1
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text("\(data.percent)%")
                             .font(.system(size: 18, weight: .bold, design: .rounded))
-                            .monospacedDigit().foregroundStyle(color)
+                            .monospacedDigit().foregroundStyle(color).opacity(dim)
                         Spacer(minLength: 2)
                         if leader {
                             Text("PEAK").font(.system(size: 8, weight: .heavy))
                                 .tracking(0.5).foregroundStyle(.orange)
                         }
                     }
-                    ProgressBarView(percent: data.percent, color: color)
+                    ProgressBarView(percent: data.percent, color: color).opacity(dim)
                     resetsLine(data, now: now, loginNeeded: loginNeeded)
                     // Per-model lines, in the order the snapshot lists them. Secondary weight
                     // throughout: these are a breakdown of the row above, and PEAK stays on the
                     // shared rows. A column without model limits renders nothing at all.
                     ForEach(models) { limit in
-                        modelLine(limit, now: now)
+                        modelLine(limit, now: now, dim: dim)
                     }
                 }
             } else {
@@ -277,7 +289,7 @@ struct UsageMatrixView: View {
 
     /// One per-model weekly limit, folded under the 7-Day numbers. Same rollover and
     /// "critical" rule as the single-account `AccountRowView` section.
-    private func modelLine(_ limit: ModelLimit, now: Date) -> some View {
+    private func modelLine(_ limit: ModelLimit, now: Date, dim: Double) -> some View {
         let shown = UsageSnapshot.effectivePercent(limit.percent, resetsAt: limit.resetsAt, now: now)
         let color: Color = (limit.severity == "critical" && shown > 0) ? .red : UsageColor.level(shown)
         return VStack(alignment: .leading, spacing: 2) {
@@ -286,9 +298,9 @@ struct UsageMatrixView: View {
                     .foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 2)
                 Text("\(shown)%").font(.system(size: 10, weight: .semibold))
-                    .monospacedDigit().foregroundStyle(color)
+                    .monospacedDigit().foregroundStyle(color).opacity(dim)
             }
-            ProgressBarView(percent: shown, color: color, height: 3)
+            ProgressBarView(percent: shown, color: color, height: 3).opacity(dim)
             Text("resets \(UsageFormatting.resetCountdown(until: limit.resetsAt))")
                 .font(.system(size: 9, design: .monospaced))
                 .foregroundStyle(.tertiary).lineLimit(1)

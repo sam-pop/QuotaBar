@@ -18,6 +18,9 @@ final class AccountsViewModel: ObservableObject {
     /// usage fetch — never read from the keychain directly, so a view can consult this on
     /// every render without triggering I/O of its own. Absent key == unknown, same as nil.
     @Published private(set) var refreshTokenExpiresAt: [UUID: Date] = [:]
+    /// Mirrors each account's `AccountRuntime.rateLimitedUntil`: present while its last
+    /// fetch was answered with a 429.
+    @Published private(set) var rateLimitedUntil: [UUID: Date] = [:]
     @Published var addAccountError: String?
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
     @Published var launchAtLoginError: String?
@@ -187,6 +190,8 @@ final class AccountsViewModel: ObservableObject {
         let state: AccountRuntime.LoadingState
         let history: [UsageDataPoint]
         let refreshTokenExpiresAt: Date?
+        /// When the account's next periodic fetch may run, while its last fetch was a 429.
+        var rateLimitedUntil: Date? = nil
 
         /// The last refresh's error, while the account is in that state.
         var errorMessage: String? {
@@ -210,23 +215,27 @@ final class AccountsViewModel: ObservableObject {
                 snapshot: snapshots[account.id],
                 state: runtimeStates[account.id] ?? .idle,
                 history: runtimes[account.id]?.history ?? [],
-                refreshTokenExpiresAt: refreshTokenExpiresAt[account.id]
+                refreshTokenExpiresAt: refreshTokenExpiresAt[account.id],
+                rateLimitedUntil: rateLimitedUntil[account.id]
             )
         }
     }
 
     // MARK: - Refresh
 
-    func refreshAll() async {
+    /// `force` for a user's "Refresh all now": it fetches even rate-limited accounts. The
+    /// timer and launch refreshes leave it false.
+    func refreshAll(force: Bool = false) async {
         await withTaskGroup(of: Void.self) { group in
             for runtime in runtimes.values {
-                group.addTask { await runtime.refresh() }
+                group.addTask { await runtime.refresh(force: force) }
             }
         }
     }
 
+    /// One account, on the user's click: always forced past a rate-limit wait.
     func refresh(_ id: UUID) async {
-        await runtimes[id]?.refresh()
+        await runtimes[id]?.refresh(force: true)
     }
 
     private func scheduleTimer() {
@@ -274,6 +283,7 @@ final class AccountsViewModel: ObservableObject {
         let provider = accounts.first(where: { $0.id == id })?.provider
         needsReAuth[id] = runtime.needsReAuth && provider != .antigravity
         refreshTokenExpiresAt[id] = runtime.refreshTokenExpiresAt
+        rateLimitedUntil[id] = runtime.rateLimitedUntil
 
         // A migrated account starts with no identity (migration is offline). Backfill it
         // from the profile endpoint on its first successful refresh — the token is known
@@ -896,6 +906,7 @@ final class AccountsViewModel: ObservableObject {
         runtimeStates[id] = nil
         needsReAuth[id] = nil
         refreshTokenExpiresAt[id] = nil
+        rateLimitedUntil[id] = nil
         loginState[id] = nil
         try? credentials.remove(id: id)
         accounts.removeAll { $0.id == id }

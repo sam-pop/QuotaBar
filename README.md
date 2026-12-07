@@ -158,12 +158,12 @@ auth.openai.com                     │
 | **Single-item Keychain store** | All accounts in one app-owned Keychain item; verified writes never clobber other accounts |
 | **Independent token refresh** | Each account refreshes proactively before expiry; reactive 401/403 fallback; breaker trips only on real rejections |
 | **Identity-guarded re-auth** | Re-authing a dead login verifies the browser signed into the right account before overwriting anything, once its identity is known |
-| **Exponential backoff** | Retries transient errors with jittered backoff; auth errors take the token-refresh path |
+| **Exponential backoff** | Retries transient errors with jittered backoff; auth errors take the token-refresh path; a 429 pauses that account's polling for 2 min, doubling per repeat up to 15 min (longer if `Retry-After` says so) |
 | **24h sparkline** | Per account; samples every 5min, up to 288 points; the matrix's Trend row collapses with one click |
 | **Run-out forecast** | Linear projection from the usage so far in the window: `⚠ projected 100% in 2d 10h` if it beats the reset, otherwise `lasts`; projected as of the last fetch, and hidden for the first 10% of a window, when the data is stale, or while the account needs a login |
 | **Dead-login detection** | When both tokens are past expiry and the refresh is rejected, the account shows **Log in again** instead of retrying a dead token |
 | **Namespaced persistence** | Last data + history saved per account in UserDefaults |
-| **Graceful errors** | Shows stale data + error banner instead of a blank screen |
+| **Graceful errors** | Shows stale data (dimmed) + error banner instead of a blank screen; a rate-limited account reads "Rate limited · retrying in …", and ↻ retries it right away |
 
 ### Configuring notification thresholds
 
